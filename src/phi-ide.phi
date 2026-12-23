@@ -20,8 +20,11 @@ use ide.tree;
 phi.PhiIde:Program
 {
 	const int BLINK: 530;               # ms the caret's shown, and then not
+	const int RESTS: 10000;             # and once nothing's been done for so long, it stays (so nothing's drawn)
 
 	u64 blinked: 0;
+	u64 used: 0;                        # when something was last done
+	bln front: true;                    # the window has the keys
 	u64 closed_tab: 0;                  # when Cmd+W was pressed (see Handle)
 
 	str script: '';
@@ -82,8 +85,14 @@ phi.PhiIde:Program
 		u64 ms: (SDL.GetTicks);
 		if ms - blinked >= BLINK as u64
 			blinked is ms;
-			Editor.caret_on is not Editor.caret_on;
-			Shell.dirty is true;
+			bln on: front;
+			if front and ms - used < RESTS as u64
+				on is not Editor.caret_on;
+			;;
+			if on is not Editor.caret_on
+				Editor.caret_on is on;
+				Shell.dirty is true;
+			;;
 		;;
 		if Shell.dirty
 			call Shell.Draw;
@@ -95,6 +104,12 @@ phi.PhiIde:Program
 	call Server.Stop;
 	call SDL.Quit;
 	exit 0;
+
+	# something's done: the caret's shown from now
+	[Used]
+		used is (SDL.GetTicks);
+		blinked is used;
+	[end]
 
 	# how long there's nothing to look at but the window, in ms
 	[Idle: : int]
@@ -170,7 +185,12 @@ phi.PhiIde:Program
 		elif kind is SDL.EVENT_WINDOW_EXPOSED
 			Shell.dirty is true;
 		;;
+		elif kind is SDL.EVENT_WINDOW_FOCUS_LOST
+			front is false;
+		;;
 		elif kind is SDL.EVENT_WINDOW_FOCUS_GAINED
+			front is true;
+			used is (SDL.GetTicks);
 			call Shell.Return;
 		;;
 		elif kind is SDL.EVENT_KEY_DOWN
@@ -187,12 +207,12 @@ phi.PhiIde:Program
 			elif ctrl and alt
 				ctrl is false;              # (AltGr, which writes letters)
 			;;
-			blinked is (SDL.GetTicks);
+			call Used;
 			call Shell.Key: key.key ctrl shift alt;
 		;;
 		elif kind is SDL.EVENT_TEXT_INPUT
 			ptr<SDL_TextInputEvent> typed: addr e as ptr<SDL_TextInputEvent>;
-			blinked is (SDL.GetTicks);
+			call Used;
 			call Shell.Typed: typed.text;
 		;;
 		elif kind is SDL.EVENT_MOUSE_MOTION
@@ -202,7 +222,7 @@ phi.PhiIde:Program
 		elif kind is SDL.EVENT_MOUSE_BUTTON_DOWN
 			ptr<SDL_MouseButtonEvent> down: addr e as ptr<SDL_MouseButtonEvent>;
 			if down.button is SDL.BUTTON_LEFT
-				blinked is (SDL.GetTicks);
+				call Used;
 				bln held: (SDL.CaptureMouse: true);
 				bln shift: ((SDL.GetModState) & SDL.KMOD_SHIFT) is not 0;
 				call Shell.Down: (down.x * Gfx.density) as int (down.y * Gfx.density) as int down.clicks shift;

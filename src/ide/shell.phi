@@ -99,6 +99,8 @@ phi.Shell:Library
 	int mouse_y: 0;
 	int pressed_x: 0;
 	int pressed_y: 0;
+	f32 wheel_down: 0;                  # what it's been turned, less than a row
+	f32 wheel_across: 0;
 
 	bln finding: false;                 # the bar for what's looked for, or a line's number, is open
 	bln going_to: false;                # (it's a line's number)
@@ -116,7 +118,6 @@ phi.Shell:Library
 	str answers[];
 	int over_answer: -1;
 	int then: 0;                        # what's done once it's saved
-	bln saving_all: false;
 
 	new Spot back[];                    # where F12 was pressed
 
@@ -178,20 +179,20 @@ phi.Shell:Library
 			below_ is (h - bar - foot) * 3 / 4;
 		;;
 		call Put: top_ 0 0 w bar;
-		call Put: status 0 h - foot w foot;
+		call Put: status 0 (h - foot) w foot;
 		call Put: tree 0 bar left (h - bar - foot);
 		int x: left + (Gfx.S: 1);
-		call Put: tabs x bar w - x head;
+		call Put: tabs x bar (w - x) head;
 		int y: bar + head;
 		int found: 0;
 		if finding
 			found is (Gfx.S: 36);
 		;;
-		call Put: find x y w - x found;
+		call Put: find x y (w - x) found;
 		int out_y: h - foot - below_;
-		call Put: edit x y + found w - x (out_y - y - found);
-		call Put: out_tabs x out_y w - x (Gfx.S: 26);
-		call Put: out_ x (out_y + (Gfx.S: 26)) w - x (below_ - (Gfx.S: 26));
+		call Put: edit x (y + found) (w - x) (out_y - y - found);
+		call Put: out_tabs x out_y (w - x) (Gfx.S: 26);
+		call Put: out_ x (out_y + (Gfx.S: 26)) (w - x) (below_ - (Gfx.S: 26));
 
 		int size: (Gfx.S: 32);
 		int up: (bar - size) / 2;
@@ -267,7 +268,7 @@ phi.Shell:Library
 			Editor.needle is '';
 		;;
 		if Docs.current exists
-			call Editor.Draw: edit Docs.current focus is EDITOR and question is NO_QUESTION;
+			call Editor.Draw: edit Docs.current (focus is EDITOR and question is NO_QUESTION);
 		;;
 		else
 			call DrawNothing;
@@ -290,8 +291,8 @@ phi.Shell:Library
 			;;
 			if i is TARGET
 				call Gfx.Frame: b.x b.y b.w b.h Gfx.LINE;
-				int e: (Gfx.Text: Gfx.UI b.x + (Gfx.S: 10) (b.y + (b.h - Gfx.row:Gfx.UI) / 2) target_names:target Gfx.PLAIN b.x + b.w - (Gfx.S: 24));
-				call Gfx.Icon: 'down' b.x + b.w - (Gfx.S: 22) (b.y + (b.h - (Gfx.S: 16)) / 2) (Gfx.S: 16) Gfx.DIM;
+				int e: (Gfx.Text: Gfx.UI (b.x + (Gfx.S: 10)) (b.y + (b.h - Gfx.row:Gfx.UI) / 2) target_names:target Gfx.PLAIN (b.x + b.w - (Gfx.S: 24)));
+				call Gfx.Icon: 'down' (b.x + b.w - (Gfx.S: 22)) (b.y + (b.h - (Gfx.S: 16)) / 2) (Gfx.S: 16) Gfx.DIM;
 				continue;
 			;;
 			str icon: icons:i;
@@ -312,7 +313,7 @@ phi.Shell:Library
 				;;
 			;;
 			int size: (Gfx.S: 18);
-			call Gfx.Icon: icon b.x + (b.w - size) / 2 (b.y + (b.h - size) / 2) size colour;
+			call Gfx.Icon: icon (b.x + (b.w - size) / 2) (b.y + (b.h - size) / 2) size colour;
 		;;
 	[end]
 
@@ -342,14 +343,14 @@ phi.Shell:Library
 			if wrong > 0
 				colour is Gfx.WRONG;
 			;;
-			int e: (Gfx.Text: Gfx.UI p.x + (Gfx.S: 14) (p.y + up) d.name colour 0);
+			int e: (Gfx.Text: Gfx.UI (p.x + (Gfx.S: 14)) (p.y + up) d.name colour 0);
 			int size: (Gfx.S: 14);
 			int cross_x: p.x + p.w - (Gfx.S: 22);
 			if (d.Modified) and i is not over_tab
-				call Gfx.Box: cross_x + (Gfx.S: 4) (p.y + p.h / 2 - (Gfx.S: 3)) (Gfx.S: 6) (Gfx.S: 6) Gfx.ACCENT;
+				call Gfx.Box: (cross_x + (Gfx.S: 4)) (p.y + p.h / 2 - (Gfx.S: 3)) (Gfx.S: 6) (Gfx.S: 6) Gfx.ACCENT;
 			;;
 			elif d is Docs.current or i is over_tab
-				call Gfx.Icon: 'close' cross_x p.y + (p.h - size) / 2 size Gfx.DIM;
+				call Gfx.Icon: 'close' cross_x (p.y + (p.h - size) / 2) size Gfx.DIM;
 			;;
 		;;
 		call Gfx.Whole;
@@ -362,7 +363,7 @@ phi.Shell:Library
 		if going_to
 			label is 'Line';
 		;;
-		int x: (Gfx.Text: Gfx.UI find.x + (Gfx.S: 14) up label Gfx.DIM 0) + (Gfx.S: 10);
+		int x: (Gfx.Text: Gfx.UI (find.x + (Gfx.S: 14)) up label Gfx.DIM 0) + (Gfx.S: 10);
 		int w: (Gfx.S: 320);
 		int y: find.y + (Gfx.S: 5);
 		int h: find.h - (Gfx.S: 10);
@@ -375,11 +376,11 @@ phi.Shell:Library
 		if (sought.HasSelection) and focus is FINDER
 			int a: (sought.Column: (sought.SelectionStart));
 			int b: (sought.Column: (sought.SelectionEnd));
-			call Gfx.Box: text_x + a * Gfx.cell text_y (b - a) * Gfx.cell Gfx.row:Gfx.CODE Gfx.MARKED;
+			call Gfx.Box: (text_x + a * Gfx.cell) text_y ((b - a) * Gfx.cell) Gfx.row:Gfx.CODE Gfx.MARKED;
 		;;
 		int e: (Gfx.Text: Gfx.CODE text_x text_y said Gfx.BRIGHT 0);
 		if focus is FINDER and Editor.caret_on
-			call Gfx.Box: text_x + (sought.Column: sought.caret) * Gfx.cell text_y (Gfx.S: 2) Gfx.row:Gfx.CODE Gfx.BRIGHT;
+			call Gfx.Box: (text_x + (sought.Column: sought.caret) * Gfx.cell) text_y (Gfx.S: 2) Gfx.row:Gfx.CODE Gfx.BRIGHT;
 		;;
 		call Gfx.Whole;
 		if not going_to and said.len > 0
@@ -392,7 +393,7 @@ phi.Shell:Library
 					how is ('' all);
 				;;
 			;;
-			e is (Gfx.Text: Gfx.UI x + w + (Gfx.S: 12) up how Gfx.DIM 0);
+			e is (Gfx.Text: Gfx.UI (x + w + (Gfx.S: 12)) up how Gfx.DIM 0);
 		;;
 	[end]
 
@@ -409,7 +410,7 @@ phi.Shell:Library
 			if pos is (t.SelectionStart) and (t.Selected) is n
 				which:0 is all;
 			;;
-			pos is (t.Find: said n pos + n true);
+			pos is (t.Find: said n (pos + n) true);
 		;;
 	[end: all]
 
@@ -424,18 +425,18 @@ phi.Shell:Library
 		int y: edit.y + edit.h / 2 - (Gfx.S: 40);
 		while each line in lines
 			int w: (Gfx.Width: Gfx.UI line);
-			int e: (Gfx.Text: Gfx.UI edit.x + (edit.w - (Gfx.S: 200)) / 2 y line Gfx.DIM 0);
+			int e: (Gfx.Text: Gfx.UI (edit.x + (edit.w - (Gfx.S: 200)) / 2) y line Gfx.DIM 0);
 			y is y + (Gfx.S: 26);
 		;;
 	[end]
 
 	[DrawOutput]
 		call Gfx.Box: out_tabs.x out_tabs.y out_tabs.w out_tabs.h Gfx.PANEL;
-		int e: (Gfx.Text: Gfx.UI out_tabs.x + (Gfx.S: 14) (out_tabs.y + (out_tabs.h - Gfx.row:Gfx.UI) / 2) 'Output' Gfx.DIM 0);
+		int e: (Gfx.Text: Gfx.UI (out_tabs.x + (Gfx.S: 14)) (out_tabs.y + (out_tabs.h - Gfx.row:Gfx.UI) / 2) 'Output' Gfx.DIM 0);
 		if Runs.going
-			e is (Gfx.Text: Gfx.UI e + (Gfx.S: 14) (out_tabs.y + (out_tabs.h - Gfx.row:Gfx.UI) / 2) 'running' Gfx.GO 0);
+			e is (Gfx.Text: Gfx.UI (e + (Gfx.S: 14)) (out_tabs.y + (out_tabs.h - Gfx.row:Gfx.UI) / 2) 'running' Gfx.GO 0);
 		;;
-		call Editor.Draw: out_ Runs.output focus is OUTPUT;
+		call Editor.Draw: out_ Runs.output (focus is OUTPUT);
 		if not Runs.going return;
 		# what's typed for the program goes on from the last thing it wrote
 		ref Doc d: Runs.output;
@@ -447,7 +448,7 @@ phi.Shell:Library
 		call Gfx.Clip: out_.x out_.y out_.w out_.h;
 		e is (Gfx.Text: Gfx.CODE x y Runs.typed Gfx.ACCENT 0);
 		if focus is OUTPUT and Editor.caret_on
-			call Gfx.Box: x + (Strings.Characters: Runs.typed) * Gfx.cell y (Gfx.S: 2) row Gfx.BRIGHT;
+			call Gfx.Box: (x + (Strings.Characters: Runs.typed) * Gfx.cell) y (Gfx.S: 2) row Gfx.BRIGHT;
 		;;
 		call Gfx.Whole;
 	[end]
@@ -458,10 +459,10 @@ phi.Shell:Library
 		int right: status.w - (Gfx.S: 12);
 		str end_: (Status);
 		int w: (Gfx.Width: Gfx.UI end_);
-		int e: (Gfx.Text: Gfx.UI right - w y end_ Gfx.DIM 0);
+		int e: (Gfx.Text: Gfx.UI (right - w) y end_ Gfx.DIM 0);
 		u32 colour: Gfx.DIM;
 		str said: (Message: addr colour);
-		e is (Gfx.Text: Gfx.UI (Gfx.S: 12) y said colour right - w - (Gfx.S: 24));
+		e is (Gfx.Text: Gfx.UI (Gfx.S: 12) y said colour (right - w - (Gfx.S: 24)));
 	[end]
 
 	# the right of the bottom line: where the caret is, and which phi there is
@@ -537,11 +538,11 @@ phi.Shell:Library
 			if i is target
 				colour is Gfx.ACCENT;
 			;;
-			int e: (Gfx.Text: Gfx.UI p.x + (Gfx.S: 10) (p.y + (p.h - Gfx.row:Gfx.UI) / 2) target_names:i colour 0);
+			int e: (Gfx.Text: Gfx.UI (p.x + (Gfx.S: 10)) (p.y + (p.h - Gfx.row:Gfx.UI) / 2) target_names:i colour 0);
 		;;
 		Pane first;
 		call MenuAt: 0 first;
-		call Gfx.Frame: first.x first.y first.w first.h * targets.len Gfx.LINE;
+		call Gfx.Frame: first.x first.y first.w (first.h * targets.len) Gfx.LINE;
 	[end]
 
 	[DrawQuestion]
@@ -557,7 +558,7 @@ phi.Shell:Library
 		if text_x < x + (Gfx.S: 12)
 			text_x is x + (Gfx.S: 12);
 		;;
-		int e: (Gfx.Text: Gfx.UI text_x y + (Gfx.S: 30) asks Gfx.BRIGHT x + w - (Gfx.S: 12));
+		int e: (Gfx.Text: Gfx.UI text_x (y + (Gfx.S: 30)) asks Gfx.BRIGHT (x + w - (Gfx.S: 12)));
 		Pane p;
 		while int i: 0; i < answers.len; i++;
 			call AnswerAt: i p;
@@ -570,7 +571,7 @@ phi.Shell:Library
 				call Gfx.Frame: p.x p.y p.w p.h Gfx.ACCENT;
 			;;
 			int wide: (Gfx.Width: Gfx.UI answers:i);
-			e is (Gfx.Text: Gfx.UI p.x + (p.w - wide) / 2 (p.y + (p.h - Gfx.row:Gfx.UI) / 2) answers:i Gfx.BRIGHT 0);
+			e is (Gfx.Text: Gfx.UI (p.x + (p.w - wide) / 2) (p.y + (p.h - Gfx.row:Gfx.UI) / 2) answers:i Gfx.BRIGHT 0);
 		;;
 	[end]
 
@@ -595,7 +596,7 @@ phi.Shell:Library
 		if y + n * row > status.y
 			y is edit.y + (line - d.top) * Gfx.row:Gfx.CODE - n * row - (Gfx.S: 2);
 		;;
-		call Put: p x y w n * row;
+		call Put: p x y w (n * row);
 	[end]
 
 	[DrawChoices]
@@ -610,8 +611,8 @@ phi.Shell:Library
 			if choose_top + i is picked
 				call Gfx.Box: p.x y p.w row Gfx.CHOSEN;
 			;;
-			int e: (Gfx.Text: Gfx.CODE p.x + (Gfx.S: 8) y + (Gfx.S: 1) Server.choices:which.label Gfx.BRIGHT p.x + p.w - (Gfx.S: 8));
-			e is (Gfx.Text: Gfx.UI e + (Gfx.S: 14) (y + (row - Gfx.row:Gfx.UI) / 2) Server.choices:which.detail Gfx.DIM p.x + p.w - (Gfx.S: 8));
+			int e: (Gfx.Text: Gfx.CODE (p.x + (Gfx.S: 8)) (y + (Gfx.S: 1)) Server.choices:which.label Gfx.BRIGHT (p.x + p.w - (Gfx.S: 8)));
+			e is (Gfx.Text: Gfx.UI (e + (Gfx.S: 14)) (y + (row - Gfx.row:Gfx.UI) / 2) Server.choices:which.detail Gfx.DIM (p.x + p.w - (Gfx.S: 8)));
 		;;
 		call Gfx.Frame: p.x p.y p.w p.h Gfx.LINE;
 	[end]
@@ -743,7 +744,7 @@ phi.Shell:Library
 		int more: then;
 		then is NO_MORE;
 		if more is THEN_RUN or more is THEN_BUILD
-			call Go: d more is THEN_RUN;
+			call Go: d (more is THEN_RUN);
 		;;
 		if more is THEN_CLOSE
 			call CloseNow: d;
@@ -1023,7 +1024,7 @@ phi.Shell:Library
 			;;
 		;;
 		if pos < 0 return;
-		call t.Select: pos pos + n;
+		call t.Select: pos (pos + n);
 		call Editor.Reveal: edit d;
 	[end]
 
@@ -1107,7 +1108,7 @@ phi.Shell:Library
 		ptr<u8> its: whole;
 		call t.Break;
 		call t.Select: from a;
-		bln all: (t.Insert: its + from b - from);
+		bln all: (t.Insert: (its + from) (b - from));
 		call t.Break;
 		call d.Touch;
 		call t.MoveTo: (t.PosAt: line column) false;
@@ -1128,7 +1129,7 @@ phi.Shell:Library
 			stop is (Strings.Find: said '.asm:' 0);
 		;;
 		if stop < 0 return;
-		str file: (Strings.Trim: (Strings.Part: said 0 stop + 4));
+		str file: (Strings.Trim: (Strings.Part: said 0 (stop + 4)));
 		int i: stop + 5;
 		int row: 0;
 		int column: 0;
@@ -1152,7 +1153,7 @@ phi.Shell:Library
 		;;
 		if not (Files.IsFile: file) return;
 		if not (OpenPath: file) return;
-		call GoTo: Docs.current row - 1 column - 1;
+		call GoTo: Docs.current (row - 1) (column - 1);
 	[end]
 
 	# ---------------------------------------------------------------- keys
@@ -1215,7 +1216,7 @@ phi.Shell:Library
 			pos is (d.text.Find: (sought.Contents) n 0 true);
 		;;
 		if pos < 0 return;
-		call d.text.Select: pos pos + n;
+		call d.text.Select: pos (pos + n);
 		call Editor.Reveal: edit d;
 	[end]
 
@@ -1449,11 +1450,11 @@ phi.Shell:Library
 			return true;
 		;;
 		if key is SDL.SDLK_PAGEUP
-			call t.Vertical: 1 - rows shift;
+			call t.Vertical: (1 - rows) shift;
 			return true;
 		;;
 		if key is SDL.SDLK_PAGEDOWN
-			call t.Vertical: rows - 1 shift;
+			call t.Vertical: (rows - 1) shift;
 			return true;
 		;;
 		if key is SDL.SDLK_HOME
@@ -1497,7 +1498,7 @@ phi.Shell:Library
 		int n: (t.Selected);
 		if n is 0 return false;
 		ptr<u8> room: new u8[n + 1];
-		int got: (t.CopySelection: room n + 1);
+		int got: (t.CopySelection: room (n + 1));
 		room:got is 0;
 		bln ok: (SDL.SetClipboardText: room);
 		free room;
@@ -1617,7 +1618,7 @@ phi.Shell:Library
 				;;
 			;;
 			call CloseFinder;
-			if line > 0 call GoTo: Docs.current line - 1 0;
+			if line > 0 call GoTo: Docs.current (line - 1) 0;
 			return;
 		;;
 		if (Move: sought 1 key ctrl shift alt) return;
@@ -1941,27 +1942,34 @@ phi.Shell:Library
 
 	[Wheel: int x: 0; int y: 0; f32 across: 0; f32 down: 0;]
 		dirty is true;
-		int rows: (down * 3) as int;
-		if rows is 0 and down is not 0
-			rows is 1;
-			if down < 0
-				rows is -1;
-			;;
-		;;
+		int rows: (Turned: addr wheel_down down);
+		int columns: (Turned: addr wheel_across across);
 		if (tree.Has: x y)
-			call Tree.Scroll: 0 - rows tree.h;
+			call Tree.Scroll: (0 - rows) tree.h;
 			return;
 		;;
 		if (out_.Has: x y)
-			call Turn: Runs.output 0 - rows (across * 3) as int;
+			call Turn: Runs.output (0 - rows) columns;
 			call Editor.Limit: out_ Runs.output;
 			return;
 		;;
 		if Docs.current is empty return;
 		choosing is false;
-		call Turn: Docs.current 0 - rows (across * 3) as int;
+		call Turn: Docs.current (0 - rows) columns;
 		call Editor.Limit: edit Docs.current;
 	[end]
+
+	# whole rows, three to a click of a wheel, of what it's been turned: a trackpad turns it a little at a time, and what's less
+	# than a row is kept for the next
+	[Turned: ptr<f32> left: 0; f32 by: 0; : int]
+		f32 all: left:0 + by * 3;
+		f32 half: 0.01;
+		if all < 0
+			half is -0.01;
+		;;
+		int rows: (all + half) as int;
+		left:0 is all - rows;
+	[end: rows]
 
 	[Turn: ref Doc d; int rows: 0; int columns: 0;]
 		d.top is d.top + rows;

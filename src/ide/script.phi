@@ -43,7 +43,7 @@ phi.Script:Library
 			str rest: '';
 			if space > 0
 				word is (Strings.Part: line 0 space);
-				rest is (Strings.Part: line space + 1);
+				rest is (Strings.Part: line (space + 1));
 			;;
 			if not (Do: word rest)
 				log 'script: ' line '?\n';
@@ -76,9 +76,9 @@ phi.Script:Library
 	[end: n]
 
 	[Middle: Pane p; int clicks: 1;]
-		call Shell.Moved: p.x + p.w / 2 (p.y + p.h / 2);
-		call Shell.Down: p.x + p.w / 2 (p.y + p.h / 2) clicks false;
-		call Shell.Up: p.x + p.w / 2 (p.y + p.h / 2);
+		call Shell.Moved: (p.x + p.w / 2) (p.y + p.h / 2);
+		call Shell.Down: (p.x + p.w / 2) (p.y + p.h / 2) clicks false;
+		call Shell.Up: (p.x + p.w / 2) (p.y + p.h / 2);
 	[end]
 
 	[Do: str word; str rest; : bln]
@@ -122,7 +122,7 @@ phi.Script:Library
 			return true;
 		;;
 		if (Strings.Same: word 'wheel')
-			call Shell.Wheel: (Gfx.S: (Number: words 0 0)) (Gfx.S: (Number: words 1 0)) 0 (Number: words 2 0) / 3.0;
+			call Shell.Wheel: (Gfx.S: (Number: words 0 0)) (Gfx.S: (Number: words 1 0)) 0 ((Number: words 2 0) / 3.0);
 			return true;
 		;;
 		if (Strings.Same: word 'press')
@@ -137,27 +137,27 @@ phi.Script:Library
 		;;
 		if (Strings.Same: word 'tab')
 			Pane p;
-			call Shell.TabAt: (Number: words 0 1) - 1 p;
+			call Shell.TabAt: ((Number: words 0 1) - 1) p;
 			call Middle: p 1;
 			return true;
 		;;
 		if (Strings.Same: word 'cross')
 			Pane p;
-			call Shell.TabAt: (Number: words 0 1) - 1 p;
-			call Shell.Down: p.x + p.w - (Gfx.S: 12) (p.y + p.h / 2) 1 false;
+			call Shell.TabAt: ((Number: words 0 1) - 1) p;
+			call Shell.Down: (p.x + p.w - (Gfx.S: 12)) (p.y + p.h / 2) 1 false;
 			call Shell.Up: 0 0;
 			return true;
 		;;
 		if (Strings.Same: word 'answer')
 			Pane p;
-			call Shell.AnswerAt: (Number: words 0 1) - 1 p;
+			call Shell.AnswerAt: ((Number: words 0 1) - 1) p;
 			call Middle: p 1;
 			return true;
 		;;
 		if (Strings.Same: word 'target')
 			Pane p;
 			call Middle: Shell.buttons:(Shell.TARGET) 1;
-			call Shell.MenuAt: (Number: words 0 1) - 1 p;
+			call Shell.MenuAt: ((Number: words 0 1) - 1) p;
 			call Middle: p 1;
 			return true;
 		;;

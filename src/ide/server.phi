@@ -335,11 +335,11 @@ phi.Server:Library
 		;;
 		if n < head + 4 + size return false;
 		new Json m;
-		if (m.Parse: all + head + 4 size)
+		if (m.Parse: (all + head + 4) size)
 			call Heard: m;
 		;;
 		new Buffer rest;
-		call rest.AddBytes: all + head + 4 + size n - head - 4 - size;
+		call rest.AddBytes: (all + head + 4 + size) (n - head - 4 - size);
 		call its.output.Clear;
 		call its.output.AddBytes: (rest.Text) rest.bytes.len;
 	[end: true]

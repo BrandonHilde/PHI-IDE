@@ -16,13 +16,10 @@ written in PHI itself, with SDL3 for its window.
 
 ## Building it
 
-You need PHI 1.5 (`phi` in your `PATH`, or named by `PHI_EXE`), git, and SDL3:
-
-| | |
-|---|---|
-| macOS (Apple Silicon) | `brew install sdl3`, and Xcode's Command Line Tools |
-| Linux (64-bit) | your distribution's SDL3 package (`libsdl3-0`, or the like) |
-| Windows (64-bit) | nothing more: PHI brings `SDL3.dll` |
+You need PHI 1.5 (`phi` in your `PATH`, or named by `PHI_EXE`), git, and SDL3. A release of PHI
+has SDL3 for macOS and Windows with it. PHI from its source gets it with `python3 vendor/fetch.py
+sdl3` in PHI's folder (on a Mac, `brew install sdl3` does too). On Linux it's your distribution's
+package (`libsdl3-0`, or the like).
 
 Then `./build.sh` (`build` on Windows) makes `build/phi-ide/phi-ide`, `./build.sh run` starts it
 too, and `./build.sh app` makes a Mac app. The first time, the
@@ -46,7 +43,8 @@ QEMU, whatever it says; a program for another system is built and not run, and a
 | Shift+F5, Ctrl+. | stop it (QEMU too) |
 | Ctrl+B | save and build |
 | F8 | the next mistake |
-| F12, Ctrl+Alt+Left (Alt+Left) | where the name at the caret is declared, and back |
+| F12 | where the name at the caret is declared |
+| Alt+Left (Cmd+Alt+Left on a Mac) | back to where F12 was pressed |
 | Ctrl+Space, or a `.` | what could be written next |
 | Ctrl+Shift+I | lay the file out as `phi fmt` does |
 | Ctrl+F, F3, Shift+F3 | find, the next, the one before |

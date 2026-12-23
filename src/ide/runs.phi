@@ -322,7 +322,7 @@ phi.Runs:Library
 			if not (Strings.Starts: line 'phi.') continue;
 			int colon: (Strings.Find: line ':' 0);
 			if colon < 0 continue;
-			str kind: (Strings.Trim: (Strings.Part: line colon + 1));
+			str kind: (Strings.Trim: (Strings.Part: line (colon + 1)));
 			int n: 0;
 			while n < kind.len and ((Syntax.IsLetter: kind:n) or (Syntax.IsDigit: kind:n))
 				n++;

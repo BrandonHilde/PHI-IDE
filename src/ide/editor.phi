@@ -183,7 +183,7 @@ phi.Editor:Library
 		if focused and caret_on and caret_line >= d.top and caret_line < d.top + rows and not d.fixed
 			int column: (ColumnOf: d d.text.caret) - d.left;
 			if column >= 0
-				call Gfx.Box: text_x + column * Gfx.cell (p.y + (caret_line - d.top) * row) (Gfx.S: 2) row Gfx.BRIGHT;
+				call Gfx.Box: (text_x + column * Gfx.cell) (p.y + (caret_line - d.top) * row) (Gfx.S: 2) row Gfx.BRIGHT;
 			;;
 		;;
 		call Gfx.Whole;
@@ -203,10 +203,10 @@ phi.Editor:Library
 		if needle.len > 0 and not d.fixed
 			int i: 0;
 			while i + needle.len <= n
-				if (Ed.Same: text + i needle needle.len true)
-					int a: (ColumnOf: d start + i);
-					int b: (ColumnOf: d start + i + needle.len);
-					call Behind: p text_x y a - d.left b - d.left 0x60E8B84A;
+				if (Ed.Same: (text + i) needle needle.len true)
+					int a: (ColumnOf: d (start + i));
+					int b: (ColumnOf: d (start + i + needle.len));
+					call Behind: p text_x y (a - d.left) (b - d.left) 0x60E8B84A;
 					i is i + needle.len;
 				;;
 				else
@@ -226,7 +226,7 @@ phi.Editor:Library
 			else
 				b is (ColumnOf: d to);
 			;;
-			call Behind: p text_x y a - d.left b - d.left Gfx.MARKED;
+			call Behind: p text_x y (a - d.left) (b - d.left) Gfx.MARKED;
 		;;
 		int column: 0;
 		int right: p.x + p.w;
@@ -283,9 +283,9 @@ phi.Editor:Library
 			if d.remarks:k.severity > 1
 				colour is Gfx.WARNING;
 			;;
-			call Gfx.Wave: text_x + (a - d.left) * Gfx.cell (y + row - (Gfx.S: 1)) (b - a) * Gfx.cell colour;
+			call Gfx.Wave: (text_x + (a - d.left) * Gfx.cell) (y + row - (Gfx.S: 1)) ((b - a) * Gfx.cell) colour;
 			if p.numbers
-				call Gfx.Box: p.x y + (Gfx.S: 2) (Gfx.S: 3) row - (Gfx.S: 4) colour;
+				call Gfx.Box: p.x (y + (Gfx.S: 2)) (Gfx.S: 3) (row - (Gfx.S: 4)) colour;
 			;;
 		;;
 	[end]
@@ -304,7 +304,7 @@ phi.Editor:Library
 			a is 0;
 		;;
 		if b <= a return;
-		call Gfx.Box: text_x + a * Gfx.cell y (b - a) * Gfx.cell Gfx.row:Gfx.CODE colour;
+		call Gfx.Box: (text_x + a * Gfx.cell) y ((b - a) * Gfx.cell) Gfx.row:Gfx.CODE colour;
 	[end]
 
 	# ---------------------------------------------------------------- its scroll bar
@@ -335,7 +335,7 @@ phi.Editor:Library
 		int size: 0;
 		call Thumb: p d addr from addr size;
 		if size is 0 return;
-		call Gfx.Box: p.x + p.w - (BarWidth) from (BarWidth) size 0x50A0A8AC;
+		call Gfx.Box: (p.x + p.w - (BarWidth)) from (BarWidth) size 0x50A0A8AC;
 	[end]
 
 	# the bar dragged so that its middle is at py
@@ -443,9 +443,9 @@ phi.Editor:Library
 		;;
 		if depth <= wanted return;
 		int caret: d.text.caret;
-		call d.text.Select: d.starts:line + wanted d.starts:line + depth;
+		call d.text.Select: (d.starts:line + wanted) (d.starts:line + depth);
 		bln gone: (d.text.DeleteSelection);
-		call d.text.MoveTo: caret - (depth - wanted) false;
+		call d.text.MoveTo: (caret - (depth - wanted)) false;
 		call d.Touch;
 	[end]
 
@@ -496,7 +496,7 @@ phi.Editor:Library
 		call d.text.Select: start stop;
 		bln all: (d.text.Insert: (put.Text) put.bytes.len);
 		call d.text.Break;
-		call d.text.Select: start start + put.bytes.len;
+		call d.text.Select: start (start + put.bytes.len);
 		call d.Touch;
 	[end]
 

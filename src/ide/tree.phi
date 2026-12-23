@@ -69,7 +69,7 @@ phi.Tree:Library
 				str inside: r.path;
 				bln go: r.shown;
 				rows++ r;
-				if go call List: inside depth + 1;
+				if go call List: inside (depth + 1);
 			;;
 		;;
 	[end]
@@ -139,7 +139,7 @@ phi.Tree:Library
 		if root.len > 0
 			title is (Paths.Name: root);
 		;;
-		int e: (Gfx.Text: Gfx.UI x + (Gfx.S: 10) (y + pad) title Gfx.ACCENT right);
+		int e: (Gfx.Text: Gfx.UI (x + (Gfx.S: 10)) (y + pad) title Gfx.ACCENT right);
 		while int i: top; i < rows.len; i++;
 			int at_: y + (i - top + 1) * row;
 			if at_ >= y + h break;
@@ -160,8 +160,8 @@ phi.Tree:Library
 				if rows:i.shown
 					arrow is 'down';
 				;;
-				call Gfx.Icon: arrow in_ at_ + (row - icon) / 2 icon Gfx.DIM;
-				call Gfx.Icon: 'folder' in_ + (Gfx.S: 16) (at_ + (row - icon) / 2) icon Gfx.WARNING;
+				call Gfx.Icon: arrow in_ (at_ + (row - icon) / 2) icon Gfx.DIM;
+				call Gfx.Icon: 'folder' (in_ + (Gfx.S: 16)) (at_ + (row - icon) / 2) icon Gfx.WARNING;
 			;;
 			else
 				bln built: (Strings.Ends: rows:i.name '.phi') or (Strings.Ends: rows:i.name '.asm');
@@ -172,12 +172,12 @@ phi.Tree:Library
 				else
 					colour is Gfx.DIM;
 				;;
-				call Gfx.Icon: 'file' in_ + (Gfx.S: 16) (at_ + (row - icon) / 2) icon its;
+				call Gfx.Icon: 'file' (in_ + (Gfx.S: 16)) (at_ + (row - icon) / 2) icon its;
 			;;
 			if chosen
 				colour is Gfx.BRIGHT;
 			;;
-			e is (Gfx.Text: Gfx.UI in_ + (Gfx.S: 36) (at_ + pad) rows:i.name colour right);
+			e is (Gfx.Text: Gfx.UI (in_ + (Gfx.S: 36)) (at_ + pad) rows:i.name colour right);
 		;;
 		call Gfx.Whole;
 	[end]

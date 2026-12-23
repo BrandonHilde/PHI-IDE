@@ -245,7 +245,7 @@ phi.Gfx:Library
 			glyphs:at_.top is b.top;
 			glyphs:at_.advance is b.advance;
 		;;
-		call places.Set: key at_ + 1;
+		call places.Set: key (at_ + 1);
 	[end: addr glyphs:at_]
 
 	[Tint: u32 colour: 0;]
@@ -274,7 +274,7 @@ phi.Gfx:Library
 	# one letter with its line's top at y
 	[Put_: int font: 0; int x: 0; int y: 0; int code: 0; u32 colour: 0;]
 		ptr<Glyph> g: (Letter: font code);
-		call Draw: g x + g.left (y + ascent:font - g.top) colour;
+		call Draw: g (x + g.left) (y + ascent:font - g.top) colour;
 	[end]
 
 	# some text, no further than right (0: all of it); where it ends
@@ -291,7 +291,7 @@ phi.Gfx:Library
 			if code < ' ' continue;
 			ptr<Glyph> g: (Letter: font code);
 			if dots > 0 and (pen + g.advance) / 64 > right - dots
-				call Put_: font (pen + 32) / 64 y 0x2026 colour;
+				call Put_: font ((pen + 32) / 64) y 0x2026 colour;
 				return right;
 			;;
 			call Draw: g ((pen + 32) / 64 + g.left) (y + ascent:font - g.top) colour;
@@ -327,9 +327,9 @@ phi.Gfx:Library
 	[Frame: int x: 0; int y: 0; int w: 0; int h: 0; u32 colour: 0;]
 		int t: (S: 1);
 		call Box: x y w t colour;
-		call Box: x y + h - t w t colour;
+		call Box: x (y + h - t) w t colour;
 		call Box: x y t h colour;
-		call Box: x + w - t y t h colour;
+		call Box: (x + w - t) y t h colour;
 	[end]
 
 	# a wavy line under what's wrong
@@ -345,7 +345,7 @@ phi.Gfx:Library
 			if i * step_ + n > w
 				n is w - i * step_;
 			;;
-			call Box: x + i * step_ y - up n t colour;
+			call Box: (x + i * step_) (y - up) n t colour;
 		;;
 	[end]
 

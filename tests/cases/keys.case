@@ -1,0 +1,47 @@
+# more than one file: tabs gone through, a selection cut and put elsewhere, the letters' size
+file a.phi
+|one two
+file b.phi
+|three
+file c.phi
+|four
+open {}/a.phi
+open {}/b.phi
+open {}/c.phi
+key ctrl+tab
+print tabs
+= [>a.phi][b.phi][c.phi]
+key ctrl+shift+tab
+print tabs
+= [a.phi][b.phi][>c.phi]
+tab 1
+click 260 90 2
+print selected
+= one
+key ctrl+x
+key end
+key ctrl+v
+print text
+=  twoone
+key ctrl+a
+key ctrl+c
+tab 2
+key end
+key ctrl+v
+print text
+= three twoone
+=
+key ctrl+=
+key ctrl+=
+print caret
+= line 2 column 1 top 1
+key ctrl+0
+cross 1
+print question
+= a.phi has changes that aren't saved [Save] [Don't save] [Cancel]
+key escape
+key ctrl+z
+print text
+= three
+print tabs
+= [*a.phi][>b.phi][c.phi]

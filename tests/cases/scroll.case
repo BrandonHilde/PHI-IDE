@@ -1,0 +1,54 @@
+# a long file with long lines: scrolled by the wheel, the bar, and where the caret goes
+file a.txt
+|1
+|2
+|3
+|4
+|5
+|6
+|7
+|8
+|9
+|10
+|11
+|12
+|13
+|14
+|15
+|16
+|17
+|18
+|19
+|20
+|21
+|22
+|23
+|24
+|25
+|26
+|27
+|28
+|29
+|30
+size 1000 500
+open {}/a.txt
+wheel 500 150 -5
+print caret
+= line 1 column 1 top 6
+key down
+print caret
+= line 2 column 1 top 2
+wheel 500 150 100
+print caret
+= line 2 column 1 top 1
+key ctrl+end
+print caret
+~ line 31 column 1 top
+key ctrl+home
+drag 994 85 994 260
+print caret
+~ line 1 column 1 top
+key pagedown
+key pageup
+print caret
+= line 1 column 1 top 1

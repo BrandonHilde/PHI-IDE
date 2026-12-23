@@ -139,7 +139,7 @@ phi.Syntax:Library
 			i is (Quoted: text 0 n);
 			if i < 0 return IN_TEXT;
 		;;
-		if state >= BEFORE_BLOCK return (Block: text 0 n state - BEFORE_BLOCK);
+		if state >= BEFORE_BLOCK return (Block: text 0 n (state - BEFORE_BLOCK));
 
 		ptr<u8> before: '';                 # the word before the one that's read, and its length
 		int before_n: 0;
@@ -155,7 +155,7 @@ phi.Syntax:Library
 				return CODE;
 			;;
 			if c is '\''
-				int after: (Quoted: text i + 1 n);
+				int after: (Quoted: text (i + 1) n);
 				if painting
 					kinds:i is TEXT as u8;
 				;;
@@ -240,7 +240,7 @@ phi.Syntax:Library
 	[Quoted: ptr<u8> text: 0; int i: 0; int n: 0; : int]
 		while i < n
 			if text:i is '\\' and i + 1 < n
-				call Paint: i i + 2 ESCAPE;
+				call Paint: i (i + 2) ESCAPE;
 				i++ 2;
 				continue;
 			;;
@@ -264,8 +264,8 @@ phi.Syntax:Library
 			if text:i is '}'
 				open--;
 				if open <= 0
-					call Assembly: text from i + 1;
-					call Paint: i i + 1 MARK;
+					call Assembly: text from (i + 1);
+					call Paint: i (i + 1) MARK;
 					return CODE;
 				;;
 			;;
@@ -316,11 +316,11 @@ phi.Syntax:Library
 				if i < n and text:i is ':'
 					kind is TITLE;
 				;;
-				elif c is '%' or (Among: directives text + start i - start true)
+				elif c is '%' or (Among: directives (text + start) (i - start) true)
 					kind is TYPE;
 					first is false;
 				;;
-				elif (Among: registers text + start i - start true)
+				elif (Among: registers (text + start) (i - start) true)
 					kind is NUMBER;
 				;;
 				elif first

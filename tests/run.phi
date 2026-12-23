@@ -51,7 +51,7 @@ phi.RunTests:Program
 	;;
 	while each file in all.names
 		if not (Strings.Ends: file '.case') continue;
-		str name: (Strings.Part: file 0 file.len - 5);
+		str name: (Strings.Part: file 0 (file.len - 5));
 		if not (Asked: name) continue;
 		call Read: name;
 	;;

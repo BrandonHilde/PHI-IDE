@@ -66,7 +66,7 @@ struct.Doc
 				widest is to - from;
 			;;
 			if to >= n break;
-			state is (Syntax.Line: all + from to - from state language);
+			state is (Syntax.Line: (all + from) (to - from) state language);
 			from is to + 1;
 		;;
 		Syntax.painting is true;
