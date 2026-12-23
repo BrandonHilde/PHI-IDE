@@ -1,0 +1,339 @@
+# What each letter of a line is, for its colour: PHI as the compiler reads it, assembly (a .asm file, and the asm., x64.
+# and arm. blocks in PHI), and nothing special in any other file.
+#
+#   int next: (Syntax.Line: text length state Syntax.PHI);      # Syntax.kinds:i is then what text:i is
+#
+# A line starts in a state, which the one before it left: inside a comment or some text that goes on, or a block of
+# assembly.
+use user.strings;
+use ide.gfx;
+
+phi.Syntax:Library
+{
+	# languages
+	const int NONE: 0;
+	const int PHI: 1;
+	const int ASSEMBLY: 2;
+
+	# what a letter is
+	const int NAME: 0;
+	const int COMMENT: 1;
+	const int TEXT: 2;
+	const int NUMBER: 3;
+	const int WORD: 4;
+	const int TYPE: 5;
+	const int MARK: 6;
+	const int TITLE: 7;             # a class's, a struct's or a method's name
+	const int ESCAPE: 8;
+
+	# states
+	const int CODE: 0;
+	const int IN_COMMENT: 1;
+	const int IN_TEXT: 2;
+	const int BEFORE_BLOCK: 3;      # a block of assembly's brace is still to come
+	const int IN_BLOCK: 4;          # its brace is open, and one more for each open in it
+
+	str words: 'phi' 'struct' 'enum' 'interface' 'asm' 'x64' 'arm' 'sys' 'foreign' 'use' 'const' 'volatile' 'isr' 'end' 'into'
+		'if' 'elif' 'else' 'while' 'each' 'when' 'unsafe' 'break' 'continue' 'return' 'call' 'exit' 'atomic' 'locked' 'throw' 'throws'
+		'is' 'not' 'and' 'or' 'has' 'exists' 'below' 'above' 'atmost' 'atleast' 'true' 'false'
+		'new' 'free' 'addr' 'sizeof' 'as' 'takes' 'empty' 'at' 'in' 'inw' 'ind' 'out' 'outw' 'outd' 'log' 'debug' 'ask';
+	str types: 'int' 'i32' 'u32' 'i16' 'u16' 'i8' 'u8' 'i64' 'u64' 'lng' 'ulng' 'isz' 'usz' 'f16' 'f32' 'f64' 'byt' 'bln' 'chr' 'str' 'var' 'ptr' 'vec' 'method' 'lock' 'ref';
+	str directives: 'org' 'bits' 'use16' 'use32' 'use64' 'section' 'segment' 'global' 'extern' 'db' 'dw' 'dd' 'dq' 'resb' 'resw' 'resd' 'resq' 'times' 'equ' 'incbin' 'align' 'default' 'byte' 'word' 'dword' 'qword' 'short' 'near' 'far' 'ptr';
+	str registers: 'al' 'ah' 'ax' 'eax' 'rax' 'bl' 'bh' 'bx' 'ebx' 'rbx' 'cl' 'ch' 'cx' 'ecx' 'rcx' 'dl' 'dh' 'dx' 'edx' 'rdx' 'si' 'esi' 'rsi' 'di' 'edi' 'rdi' 'bp' 'ebp' 'rbp' 'sp' 'esp' 'rsp' 'cs' 'ds' 'es' 'fs' 'gs' 'ss' 'cr0' 'cr2' 'cr3' 'cr4';
+
+	u8 kinds[];
+	bln painting: true;             # (false while only a line's last state is wanted)
+
+	[Of: ptr<u8> path: ''; : int]
+		str name: (Strings.Lower: path);
+		if (Strings.Ends: name '.phi') return PHI;
+		if (Strings.Ends: name '.asm') or (Strings.Ends: name '.s') or (Strings.Ends: name '.inc') return ASSEMBLY;
+	[end: NONE]
+
+	[Colour: int kind: 0; : u32]
+		when kind
+			is COMMENT
+				return 0xFF7CFC00;
+			;;
+			is TEXT
+				return 0xFFDB7093;
+			;;
+			is ESCAPE
+				return 0xFFF0A8BE;
+			;;
+			is NUMBER
+				return 0xFFD2B48C;
+			;;
+			is WORD
+				return 0xFF5FC9E8;
+			;;
+			is TYPE
+				return 0xFF7FB2FF;
+			;;
+			is MARK
+				return 0xFF7FFFD4;
+			;;
+			is TITLE
+				return 0xFF3FC7BE;
+			;;
+			else
+				return 0xFFD5DADD;
+			;;
+		;;
+	[end: 0]
+
+	[IsLetter: u8 c: 0; : bln]
+	[end: (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or c is '_' or c >= 128]
+
+	[IsDigit: u8 c: 0; : bln]
+	[end: c >= '0' and c <= '9']
+
+	[Paint: int from: 0; int to: 0; int kind: 0;]
+		if not painting return;
+		while int i: from; i < to; i++;
+			kinds:i is kind as u8;
+		;;
+	[end]
+
+	# is text's word of n letters one of these? (any_case: whatever its letters' case)
+	[Among: str list[]; ptr<u8> text: 0; int n: 0; bln any_case: false; : bln]
+		while int w: 0; w < list.len; w++;
+			if list:w.len is not n continue;
+			int k: 0;
+			while k < n
+				u8 c: text:k;
+				if any_case and c >= 'A' and c <= 'Z'
+					c is (c + 32) as u8;
+				;;
+				if c is not list:w:k break;
+				k++;
+			;;
+			if k is n return true;
+		;;
+	[end: false]
+
+	# a line of n letters: what each is, into kinds, and the state it leaves
+	[Line: ptr<u8> text: 0; int n: 0; int state: 0; int language: 0; : int]
+		if painting
+			kinds.len is 0;
+			while kinds.len < n
+				kinds++;
+			;;
+		;;
+		if language is NONE return CODE;
+		if language is ASSEMBLY
+			call Assembly: text 0 n;
+			return CODE;
+		;;
+		int i: 0;
+		if state is IN_COMMENT
+			# (it ends at the next #, and the rest of that line is comment too)
+			call Paint: 0 n COMMENT;
+			while i < n and text:i is not '#'
+				i++;
+			;;
+			if i < n return CODE;
+			return IN_COMMENT;
+		;;
+		if state is IN_TEXT
+			i is (Quoted: text 0 n);
+			if i < 0 return IN_TEXT;
+		;;
+		if state >= BEFORE_BLOCK return (Block: text 0 n state - BEFORE_BLOCK);
+
+		ptr<u8> before: '';                 # the word before the one that's read, and its length
+		int before_n: 0;
+		while i < n
+			u8 c: text:i;
+			if c is '#'
+				call Paint: i n COMMENT;
+				int k: i + 1;
+				while k < n and (Strings.IsBlank: text:k)
+					k++;
+				;;
+				if k is n return IN_COMMENT;
+				return CODE;
+			;;
+			if c is '\''
+				int after: (Quoted: text i + 1 n);
+				if painting
+					kinds:i is TEXT as u8;
+				;;
+				if after < 0 return IN_TEXT;
+				i is after;
+				before_n is 0;
+				continue;
+			;;
+			if (IsDigit: c)
+				int from: i;
+				while i < n and ((IsDigit: text:i) or (IsLetter: text:i) or (text:i is '.' and i + 1 < n and (IsDigit: text:(i + 1))))
+					i++;
+				;;
+				call Paint: from i NUMBER;
+				before_n is 0;
+				continue;
+			;;
+			if (IsLetter: c)
+				int from: i;
+				while i < n and ((IsLetter: text:i) or (IsDigit: text:i))
+					i++;
+				;;
+				int size: i - from;
+				ptr<u8> word: text + from;
+				bln dotted: from > 0 and text:(from - 1) is '.';
+				# asm.Name {  or x64.Name {  or arm.Name {: what follows is assembly
+				if dotted and (Said: before before_n 'asm') or dotted and (Said: before before_n 'x64') or dotted and (Said: before before_n 'arm')
+					call Paint: from i TITLE;
+					return (Block: text i n 0);
+				;;
+				elif painting
+					int kind: NAME;
+					if dotted
+						if (Said: before before_n 'phi') or (Said: before before_n 'struct') or (Said: before before_n 'enum') or (Said: before before_n 'interface')
+							kind is TITLE;
+						;;
+						elif i < n and text:i is ':' or i < n and (text:i is ';' or text:i is ')')
+							kind is TITLE;
+						;;
+					;;
+					elif (Among: words word size false)
+						kind is WORD;
+					;;
+					elif (Among: types word size false)
+						kind is TYPE;
+					;;
+					elif (Said: before before_n 'call') and not (i < n and text:i is '.')
+						kind is TITLE;
+					;;
+					elif from > 0 and text:(from - 1) is '['
+						kind is TITLE;
+					;;
+					elif word:0 >= 'A' and word:0 <= 'Z' and i < n and text:i is '.'
+						kind is TITLE;
+					;;
+					call Paint: from i kind;
+				;;
+				before is word;
+				before_n is size;
+				continue;
+			;;
+			if not (Strings.IsBlank: c)
+				if painting
+					kinds:i is MARK as u8;
+				;;
+				if c is not '.'
+					before_n is 0;
+				;;
+			;;
+			i++;
+		;;
+	[end: CODE]
+
+	[Said: ptr<u8> word: 0; int n: 0; str which; : bln]
+		if n is not which.len return false;
+		while int i: 0; i < n; i++;
+			if word:i is not which:i return false;
+		;;
+	[end: true]
+
+	# some text from i (past its quote) on: where it has ended, or -1 for not on this line
+	[Quoted: ptr<u8> text: 0; int i: 0; int n: 0; : int]
+		while i < n
+			if text:i is '\\' and i + 1 < n
+				call Paint: i i + 2 ESCAPE;
+				i++ 2;
+				continue;
+			;;
+			if painting
+				kinds:i is TEXT as u8;
+			;;
+			# (a quote with a letter or digit straight after it is an apostrophe)
+			if text:i is '\'' and not (i + 1 < n and ((IsLetter: text:(i + 1)) or (IsDigit: text:(i + 1)))) return i + 1;
+			i++;
+		;;
+	[end: -1]
+
+	# a line in a block of assembly, from i on, with so many of its braces open
+	[Block: ptr<u8> text: 0; int from: 0; int n: 0; int open: 0; : int]
+		int i: from;
+		while i < n
+			if text:i is ';' break;
+			if text:i is '{'
+				open++;
+			;;
+			if text:i is '}'
+				open--;
+				if open <= 0
+					call Assembly: text from i + 1;
+					call Paint: i i + 1 MARK;
+					return CODE;
+				;;
+			;;
+			i++;
+		;;
+		call Assembly: text from n;
+	[end: BEFORE_BLOCK + open]
+
+	# a line of assembly, NASM's way of writing it
+	[Assembly: ptr<u8> text: 0; int from: 0; int n: 0;]
+		if not painting return;
+		int i: from;
+		bln first: true;                # nothing but a label so far
+		while i < n
+			u8 c: text:i;
+			if c is ';'
+				call Paint: i n COMMENT;
+				return;
+			;;
+			if c is '\'' or c is '"' or c is '`'
+				int start: i;
+				i++;
+				while i < n and text:i is not c
+					i++;
+				;;
+				if i < n
+					i++;
+				;;
+				call Paint: start i TEXT;
+				first is false;
+				continue;
+			;;
+			if (IsDigit: c)
+				int start: i;
+				while i < n and ((IsDigit: text:i) or (IsLetter: text:i))
+					i++;
+				;;
+				call Paint: start i NUMBER;
+				continue;
+			;;
+			if (IsLetter: c) or c is '.' or c is '%' or c is '$'
+				int start: i;
+				i++;
+				while i < n and ((IsLetter: text:i) or (IsDigit: text:i) or text:i is '.')
+					i++;
+				;;
+				int kind: NAME;
+				if i < n and text:i is ':'
+					kind is TITLE;
+				;;
+				elif c is '%' or (Among: directives text + start i - start true)
+					kind is TYPE;
+					first is false;
+				;;
+				elif (Among: registers text + start i - start true)
+					kind is NUMBER;
+				;;
+				elif first
+					kind is WORD;
+					first is false;
+				;;
+				call Paint: start i kind;
+				continue;
+			;;
+			if not (Strings.IsBlank: c)
+				kinds:i is MARK as u8;
+			;;
+			i++;
+		;;
+	[end]
+}

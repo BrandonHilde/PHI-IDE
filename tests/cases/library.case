@@ -1,0 +1,21 @@
+# there's nothing of a library to run: it's checked
+file a.phi
+|phi.A:Library
+|{
+|	[Two: : int]
+|	[end: 2]
+|}
+file note.txt
+|hello
+open {}
+open {}/a.phi
+key f5
+wait run
+print output
+= > phi check a.phi
+~ no errors
+~ > done in
+open {}/note.txt
+key f5
+print output
+= note.txt isn't a program: only .phi and .asm files are built

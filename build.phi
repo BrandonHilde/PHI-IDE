@@ -1,0 +1,192 @@
+# Builds PHI-IDE, on a Mac, Linux or Windows:
+#
+#   phi run build.phi --target macos              (or linux64, windows64) into build/phi-ide/
+#   phi run build.phi --target macos -- run       and starts it
+#   phi run build.phi --target macos -- app       a Mac app, build/PHI-IDE.app
+#   phi run build.phi --target macos -- test      and runs its tests
+#
+# build.sh and build.bat are these, shorter. It uses six libraries of the PHI Code Library (editlib for the text, fontlib,
+# svglib and imagelib for what's drawn, and the two those need). They come from the folder PHI_CODE_LIBRARY names, from
+# ../PHI-Code-Library, or from a copy cloned into .deps the first time, and are put in src beside the program, where its
+# use lines look for them. The fonts, the logo and the icons in assets go into the program, as a module (src/ide/assets.phi).
+use data.buffer;
+use user.environment;
+use user.files;
+use user.paths;
+use user.programs;
+use user.strings;
+
+phi.Build:Program
+{
+	const int PIECE: 4096;              # how much of a file one line of the module has
+
+	str phi_: 'phi';
+	str host: 'linux64';
+	str libraries: 'core/corelib' 'edit/editlib' 'font/fontlib' 'image/imagelib' 'svg/svglib' 'vector/vectorlib';
+	str assets: 'code.otf' 'ui.ttf' 'logo.png' 'play.svg' 'stop.svg';
+	call Main;
+
+	[Main]
+		if HostStartup.ANY_CASE
+			host is 'windows64';
+		;;
+		elif (Files.IsFolder: '/System/Library/CoreServices')
+			host is 'macos';
+		;;
+		ptr<u8> named: (Environment.Find: 'PHI_EXE');
+		if named is not 0
+			phi_ is ('' named);
+		;;
+		if not (Files.IsFile: 'src/phi-ide.phi') call Fail: 'start this in the folder build.phi is in';
+		str wanted: 'build';
+		if (Environment.Count) > 0
+			wanted is ('' (Environment.Argument: 0));
+		;;
+		call Libraries;
+		call Assets;
+
+		new Command c;
+		c.arguments++ 'build' 'src/phi-ide.phi' '--target' host '-o' 'build/phi-ide';
+		if (Strings.Same: wanted 'app')
+			c.arguments++ '--app';
+		;;
+		call Run: c;
+		if (Strings.Same: wanted 'run')
+			new Command ide;
+			ide.program is (Paths.Full: (Built));
+			while int i: 1; i < (Environment.Count); i++;
+				ide.arguments++ ('' (Environment.Argument: i));
+			;;
+			call Start: ide;
+		;;
+		if (Strings.Same: wanted 'test')
+			new Command tests;
+			tests.program is phi_;
+			tests.arguments++ 'run' 'tests/run.phi' '--target' host '--' (Built);
+			while int i: 1; i < (Environment.Count); i++;
+				tests.arguments++ ('' (Environment.Argument: i));
+			;;
+			call Start: tests;
+		;;
+		exit 0;
+	[end]
+
+	[Built: : str]
+		if HostStartup.ANY_CASE return 'build/phi-ide/phi-ide.exe';
+	[end: 'build/phi-ide/phi-ide']
+
+	[Fail: ptr<u8> why: '';]
+		log 'build: ' why '\n';
+		exit 1;
+	[end]
+
+	# phi with some arguments, shown as it goes
+	[Run: Command c;]
+		c.program is phi_;
+		call Start: c;
+	[end]
+
+	[Start: Command c;]
+		if call c.Run throws err
+			call Fail: ('can\'t start ' c.program ' (PHI_EXE names another phi): ' err.text);
+		;;
+		if c.code is not 0
+			exit c.code;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- the libraries
+
+	[Libraries]
+		str from: '';
+		ptr<u8> named: (Environment.Find: 'PHI_CODE_LIBRARY');
+		if named is not 0
+			from is ('' named);
+		;;
+		elif (Files.IsFolder: '../PHI-Code-Library/libs')
+			from is '../PHI-Code-Library';
+		;;
+		else
+			from is '.deps/PHI-Code-Library';
+			if not (Files.IsFolder: from)
+				log 'getting the PHI Code Library into ' from '\n';
+				new Command git;
+				git.program is 'git';
+				git.arguments++ 'clone' '--quiet' '--depth' '1' 'https://github.com/BrandonHilde/PHI-Code-Library' from;
+				call Start: git;
+			;;
+		;;
+		while each library in libraries
+			str its: (Paths.Join: (Paths.Join: from 'libs') library);
+			str name: (Paths.Name: library);
+			call Put: (its '.phi') (Paths.Join: 'src' (name '.phi'));
+			new Listing all;
+			if call all.All: its throws err
+				call Fail: ('can\'t read ' its ': ' err.text);
+			;;
+			# (what isn't in the library any more goes from the copy too)
+			if (Files.IsFolder: (Paths.Join: 'src' name)) and not (Files.DeleteAll: (Paths.Join: 'src' name)) call Fail: ('can\'t delete src/' name);
+			while each part in all.names
+				if (Strings.Ends: part '.phi')
+					call Put: (Paths.Join: its part) (Paths.Join: (Paths.Join: 'src' name) part);
+				;;
+			;;
+		;;
+		if not (Files.MakeFolders: 'build/phi-ide') call Fail: 'can\'t make build/phi-ide';
+		call Put: (Paths.Join: from 'NOTICE') 'build/phi-ide/NOTICE-PHI-Code-Library';
+	[end]
+
+	[Put: str from; str to;]
+		if not (Files.MakeFolders: (Paths.Folder: to)) or not (Files.Copy: from to) call Fail: ('can\'t copy ' from ' to ' to);
+	[end]
+
+	# ---------------------------------------------------------------- what's in the program
+
+	# each file's bytes as text, a method of the module for each
+	[Assets]
+		new Buffer out_;
+		call out_.Add: '# The files in assets, as the program has them. Made by build.phi: it isn\'t changed here.\nuse data.buffer;\n\nphi.Assets:Library\n{\n';
+		while each name in assets
+			int size: 0;
+			ptr<u8> bytes: (Files.Load: (Paths.Join: 'assets' name) addr size);
+			if bytes is 0 call Fail: ('can\'t read assets/' name);
+			str method_: (Strings.Replace: name '.' '_');
+			call out_.Add: ('\n\t[' method_ ': Buffer to;]\n');
+			while int at_: 0; at_ < size; at_ is at_ + PIECE;
+				int n: size - at_;
+				if n > PIECE
+					n is PIECE;
+				;;
+				call out_.Add: '\t\tcall to.AddBytes: \'';
+				call Escaped: (bytes + at_) n out_;
+				call out_.Add: ('\' ' n ';\n');
+			;;
+			call out_.Add: '\t[end]\n';
+			free bytes;
+		;;
+		call out_.Add: '}\n';
+		# (written only when it's another one, for whoever looks at dates)
+		int size: 0;
+		ptr<u8> had: (Files.Load: 'src/ide/assets.phi' addr size);
+		if had is not 0
+			bln same: size is out_.bytes.len and (Strings.Same: had (out_.Text));
+			free had;
+			if same return;
+		;;
+		if not (Files.Write: 'src/ide/assets.phi' out_) call Fail: 'can\'t write src/ide/assets.phi';
+	[end]
+
+	[Escaped: ptr<u8> bytes: 0; int count: 0; Buffer out_;]
+		while int i: 0; i < count; i++;
+			u8 c: bytes:i;
+			if c >= ' ' and c < 127 and c is not '\'' and c is not '\\'
+				call out_.AddByte: c;
+			;;
+			else
+				call out_.AddByte: '\\';
+				call out_.AddByte: 'x';
+				call out_.AddHex: c 2;
+			;;
+		;;
+	[end]
+}

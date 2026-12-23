@@ -1,0 +1,42 @@
+# whole lines: further in and out, and made comments
+file a.phi
+|one
+|	two
+|
+|three
+open {}/a.phi
+key ctrl+a
+key tab
+print text
+= 	one
+= 		two
+=
+= 	three
+key ctrl+a
+key shift+tab
+key shift+tab
+print text
+= one
+= two
+=
+= three
+key ctrl+a
+key ctrl+/
+print text
+= # one
+= # two
+=
+= # three
+key ctrl+a
+key ctrl+/
+print text
+= one
+= two
+=
+= three
+file b.asm
+|	mov ax, 1
+open {}/b.asm
+key ctrl+/
+print text
+= 	; mov ax, 1

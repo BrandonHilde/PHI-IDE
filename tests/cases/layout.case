@@ -1,0 +1,28 @@
+file a.phi
+|phi.A:Program
+|{
+|int n:3;
+|  if n>2
+|log 'big';
+|	;;
+|	exit 0;
+|}
+open {}
+open {}/a.phi
+wait server
+key ctrl+shift+i
+wait server
+print text
+= phi.A:Program
+= {
+= 	int n:3;
+= 	if n>2
+= 		log 'big';
+= 	;;
+= 	exit 0;
+= }
+key ctrl+z
+key ctrl+g
+enter 3
+print tabs
+= [>a.phi]

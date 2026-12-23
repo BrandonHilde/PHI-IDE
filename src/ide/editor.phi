@@ -1,0 +1,572 @@
+# Text shown in part of the window, and what keys and the mouse do to it: the editor's file, and the output, which can't be
+# typed in. It keeps nothing of its own: what's shown of a file is in its Doc.
+use editlib;
+use user.strings;
+use user.utf8;
+use ide.docs;
+use ide.gfx;
+use ide.syntax;
+
+# where on the window some text is
+struct.Pane
+{
+	int x;
+	int y;
+	int w;
+	int h;
+	bln numbers;                    # its lines are numbered
+
+	[Has: int px: 0; int py: 0; : bln]
+	[end: px >= x and px < x + w and py >= y and py < y + h]
+
+	# the lines that fit in it
+	[Rows: : int]
+	[end: h / Gfx.row:Gfx.CODE]
+}
+
+phi.Editor:Library
+{
+	const int SPACE: 6;                 # layout units before a line's first letter
+
+	str needle: '';                     # what's looked for is marked, wherever it's shown
+	bln caret_on: true;                 # (it blinks)
+
+	# where a line's text begins
+	[TextX: Pane p; ref Doc d; : int]
+		if not p.numbers return p.x + (Gfx.S: SPACE);
+		int digits: 3;
+		int n: (d.Lines);
+		while n >= 1000
+			digits++;
+			n is n / 10;
+		;;
+	[end: p.x + (Gfx.S: SPACE) * 2 + (digits + 1) * Gfx.cell]
+
+	# the columns that fit
+	[Columns: Pane p; ref Doc d; : int]
+		int n: (p.x + p.w - (TextX: p d) - (Gfx.S: 12)) / Gfx.cell;
+		if n < 1 return 1;
+	[end: n]
+
+	# a place's column, as it's shown: a tab is up to four
+	[ColumnOf: ref Doc d; int pos: 0; : int]
+		int at_: d.starts:(d.LineOf: pos);
+		int column: 0;
+		while at_ < pos
+			int c: (d.text.At: at_);
+			if c is '\t'
+				column is column + Docs.COLUMNS - column % Docs.COLUMNS;
+			;;
+			else
+				column++;
+			;;
+			at_ is at_ + (Docs.Size: c);
+		;;
+	[end: column]
+
+	# and the place in a line nearest a column
+	[PlaceAt: ref Doc d; int line: 0; int column: 0; : int]
+		int n: (d.Lines);
+		if line < 0 return 0;
+		if line >= n return (d.text.Length);
+		int pos: d.starts:line;
+		int stop: (d.End_: line);
+		int at_: 0;
+		while pos < stop
+			int c: (d.text.At: pos);
+			int next: at_ + 1;
+			if c is '\t'
+				next is at_ + Docs.COLUMNS - at_ % Docs.COLUMNS;
+			;;
+			if next > column break;
+			at_ is next;
+			pos is pos + (Docs.Size: c);
+		;;
+	[end: pos]
+
+	# the place under the mouse
+	[Under: Pane p; ref Doc d; int px: 0; int py: 0; : int]
+		int row: d.top;
+		if py >= p.y
+			row is d.top + (py - p.y) / Gfx.row:Gfx.CODE;
+		;;
+		else
+			row is d.top - 1;
+		;;
+		int column: d.left + (px - (TextX: p d) + Gfx.cell / 2) / Gfx.cell;
+		if px < (TextX: p d)
+			column is d.left;
+		;;
+	[end: (PlaceAt: d row column)]
+
+	# scrolled no further than there's something to see
+	[Limit: Pane p; ref Doc d;]
+		int last: (d.Lines) - 1;
+		if not p.numbers
+			last is (d.Lines) - (p.Rows);
+		;;
+		if d.top > last
+			d.top is last;
+		;;
+		if d.top < 0
+			d.top is 0;
+		;;
+		if d.left > d.widest * Docs.COLUMNS
+			d.left is d.widest * Docs.COLUMNS;
+		;;
+		if d.left < 0
+			d.left is 0;
+		;;
+	[end]
+
+	# scrolled so that the caret's seen
+	[Follow: Pane p; ref Doc d;]
+		int line: (d.LineOf: d.text.caret);
+		int rows: (p.Rows);
+		if line < d.top
+			d.top is line;
+		;;
+		if line >= d.top + rows
+			d.top is line - rows + 1;
+		;;
+		int column: (ColumnOf: d d.text.caret);
+		int fit: (Columns: p d);
+		if column < d.left
+			d.left is column - 4;
+		;;
+		if column >= d.left + fit
+			d.left is column - fit + 8;
+		;;
+		call Limit: p d;
+	[end]
+
+	# with a line in the middle, if it isn't seen
+	[Reveal: Pane p; ref Doc d;]
+		int line: (d.LineOf: d.text.caret);
+		if line < d.top or line >= d.top + (p.Rows)
+			d.top is line - (p.Rows) / 3;
+		;;
+		call Follow: p d;
+	[end]
+
+	# ---------------------------------------------------------------- drawn
+
+	[Draw: Pane p; ref Doc d; bln focused: false;]
+		call Limit: p d;
+		int row: Gfx.row:Gfx.CODE;
+		int text_x: (TextX: p d);
+		int rows: p.h / row + 1;
+		int n: (d.Lines);
+		int from: (d.text.SelectionStart);
+		int to: (d.text.SelectionEnd);
+		int caret_line: (d.LineOf: d.text.caret);
+		ptr<u8> all: (d.text.Contents);
+		call Gfx.Clip: p.x p.y p.w p.h;
+		call Gfx.Box: p.x p.y p.w p.h Gfx.BACK;
+		while int r: 0; r < rows; r++;
+			int line: d.top + r;
+			if line >= n break;
+			int y: p.y + r * row;
+			if line is caret_line and p.numbers and from is to
+				call Gfx.Box: p.x y p.w row Gfx.CURRENT;
+			;;
+			if p.numbers
+				str number: ('' line + 1);
+				u32 colour: Gfx.NUMBERS;
+				if line is caret_line
+					colour is Gfx.PLAIN;
+				;;
+				int at_: (Gfx.Text: Gfx.CODE (text_x - (Gfx.S: SPACE) - (number.len + 1) * Gfx.cell) y number colour);
+			;;
+			call Row: p d all line text_x y from to focused;
+		;;
+		if focused and caret_on and caret_line >= d.top and caret_line < d.top + rows and not d.fixed
+			int column: (ColumnOf: d d.text.caret) - d.left;
+			if column >= 0
+				call Gfx.Box: text_x + column * Gfx.cell (p.y + (caret_line - d.top) * row) (Gfx.S: 2) row Gfx.BRIGHT;
+			;;
+		;;
+		call Gfx.Whole;
+		call Bar: p d;
+	[end]
+
+	# one line: what's selected and found behind it, its letters, and what's wrong under them
+	[Row: Pane p; ref Doc d; ptr<u8> all: 0; int line: 0; int text_x: 0; int y: 0; int from: 0; int to: 0; bln focused: false;]
+		int row: Gfx.row:Gfx.CODE;
+		int start: d.starts:line;
+		int stop: (d.End_: line);
+		ptr<u8> text: all + start;
+		int n: stop - start;
+		if d.language is not Syntax.NONE
+			int state: (Syntax.Line: text n d.states:line d.language);
+		;;
+		if needle.len > 0 and not d.fixed
+			int i: 0;
+			while i + needle.len <= n
+				if (Ed.Same: text + i needle needle.len true)
+					int a: (ColumnOf: d start + i);
+					int b: (ColumnOf: d start + i + needle.len);
+					call Behind: p text_x y a - d.left b - d.left 0x60E8B84A;
+					i is i + needle.len;
+				;;
+				else
+					i++;
+				;;
+			;;
+		;;
+		if from < to and from <= stop and to > start
+			int a: 0;
+			int b: 0;
+			if from > start
+				a is (ColumnOf: d from);
+			;;
+			if to > stop
+				b is (ColumnOf: d stop) + 1;        # (the new line too)
+			;;
+			else
+				b is (ColumnOf: d to);
+			;;
+			call Behind: p text_x y a - d.left b - d.left Gfx.MARKED;
+		;;
+		int column: 0;
+		int right: p.x + p.w;
+		u32 whole: 0;
+		if d.fixed
+			whole is (Said: text n);
+		;;
+		int i: 0;
+		while i < n
+			u8 c: text:i;
+			if c is '\t'
+				column is column + Docs.COLUMNS - column % Docs.COLUMNS;
+				i++;
+				continue;
+			;;
+			int x: text_x + (column - d.left) * Gfx.cell;
+			if x >= right break;
+			int code: c;
+			int size: 1;
+			if c >= 128
+				code is (Utf8.At: text i);
+				size is (Utf8.Size: text i);
+			;;
+			if column >= d.left and code > ' '
+				u32 colour: whole;
+				if d.language is not Syntax.NONE
+					colour is (Syntax.Colour: Syntax.kinds:i);
+				;;
+				elif not d.fixed
+					colour is Gfx.PLAIN;
+				;;
+				call Gfx.Put_: Gfx.CODE x y code colour;
+			;;
+			column++;
+			i++ size;
+		;;
+		while int k: 0; k < d.remarks.len; k++;
+			if line < d.remarks:k.line or line > d.remarks:k.line2 continue;
+			int a: 0;
+			int b: (ColumnOf: d stop);
+			if line is d.remarks:k.line
+				a is (ColumnOf: d (d.Place: line d.remarks:k.from));
+			;;
+			if line is d.remarks:k.line2
+				b is (ColumnOf: d (d.Place: line d.remarks:k.to));
+			;;
+			if b <= a
+				b is a + 1;
+			;;
+			if a < d.left
+				a is d.left;
+			;;
+			u32 colour: Gfx.WRONG;
+			if d.remarks:k.severity > 1
+				colour is Gfx.WARNING;
+			;;
+			call Gfx.Wave: text_x + (a - d.left) * Gfx.cell (y + row - (Gfx.S: 1)) (b - a) * Gfx.cell colour;
+			if p.numbers
+				call Gfx.Box: p.x y + (Gfx.S: 2) (Gfx.S: 3) row - (Gfx.S: 4) colour;
+			;;
+		;;
+	[end]
+
+	# a line of output's colour
+	[Said: ptr<u8> text: 0; int n: 0; : u32]
+		if n > 1 and text:0 is '>' and text:1 is ' ' return Gfx.ACCENT;
+		str line: (Strings.Part: text 0 n);
+		if (Strings.Contains: line ': error:') or (Strings.Starts: line 'error:') return Gfx.WRONG;
+		if (Strings.Contains: line ': warning:') or (Strings.Starts: line 'warning:') return Gfx.WARNING;
+	[end: Gfx.PLAIN]
+
+	# columns a to b of a line, coloured
+	[Behind: Pane p; int text_x: 0; int y: 0; int a: 0; int b: 0; u32 colour: 0;]
+		if a < 0
+			a is 0;
+		;;
+		if b <= a return;
+		call Gfx.Box: text_x + a * Gfx.cell y (b - a) * Gfx.cell Gfx.row:Gfx.CODE colour;
+	[end]
+
+	# ---------------------------------------------------------------- its scroll bar
+
+	[BarWidth: : int]
+	[end: (Gfx.S: 10)]
+
+	# the part of the bar that moves: where it begins, and how long it is; 0 long when all of it's seen
+	[Thumb: Pane p; ref Doc d; ptr<int> from: 0; ptr<int> size: 0;]
+		int rows: (p.Rows);
+		int n: (d.Lines);
+		int all: n + rows - 1;
+		if not p.numbers
+			all is n;
+		;;
+		size:0 is 0;
+		if n <= rows or all <= 0 return;
+		int long_: p.h * rows / all;
+		if long_ < (Gfx.S: 24)
+			long_ is (Gfx.S: 24);
+		;;
+		size:0 is long_;
+		from:0 is p.y + ((p.h - long_) as i64 * d.top / (all - rows)) as int;
+	[end]
+
+	[Bar: Pane p; ref Doc d;]
+		int from: 0;
+		int size: 0;
+		call Thumb: p d addr from addr size;
+		if size is 0 return;
+		call Gfx.Box: p.x + p.w - (BarWidth) from (BarWidth) size 0x50A0A8AC;
+	[end]
+
+	# the bar dragged so that its middle is at py
+	[Dragged: Pane p; ref Doc d; int py: 0;]
+		int from: 0;
+		int size: 0;
+		call Thumb: p d addr from addr size;
+		if size is 0 or p.h <= size return;
+		int rows: (p.Rows);
+		int all: (d.Lines) - 1;
+		if not p.numbers
+			all is (d.Lines) - rows;
+		;;
+		d.top is ((py - p.y - size / 2) as i64 * all / (p.h - size)) as int;
+		call Limit: p d;
+	[end]
+
+	# ---------------------------------------------------------------- typing
+
+	# a new line, as far in as this one, and one more after what opens a block
+	[NewLine: ref Doc d;]
+		int line: (d.LineOf: d.text.caret);
+		int pos: d.starts:line;
+		new Buffer put;
+		call put.AddByte: '\n';
+		while pos < d.text.caret and ((d.text.At: pos) is '\t' or (d.text.At: pos) is ' ')
+			call put.AddByte: (d.text.At: pos) as u8;
+			pos++;
+		;;
+		if d.language is Syntax.PHI and (Opens: d pos d.text.caret)
+			call put.AddByte: '\t';
+		;;
+		bln all: (d.text.Insert: (put.Text) put.bytes.len);
+		call d.Touch;
+	[end]
+
+	# does what's from pos to stop open a block? A brace, a method's [Name], or if, while, when and the rest
+	[Opens: ref Doc d; int pos: 0; int stop: 0; : bln]
+		new Buffer line;
+		while int i: pos; i < stop; i++;
+			call line.AddByte: (d.text.At: i) as u8;
+		;;
+		str text: (Strings.TrimEnd: (line.Text));
+		if (Strings.Ends: text '{') return true;
+		if (Strings.Starts: text '[end') return false;
+		if (Strings.Starts: text '[') and (Strings.Ends: text ']') return true;
+		str alone: 'else' 'locked' 'unsafe';
+		while each word in alone
+			if (Strings.Same: text word) return true;
+		;;
+		str first: 'if ' 'elif ' 'when ' 'is ' 'locked ';
+		while each word in first
+			if (Strings.Starts: text word) and not (Strings.Ends: text ';') return true;
+		;;
+		if (Strings.Starts: text 'while ')
+			# (while int i: 0; i < n; i++; ends in one, and opens a block; a one-line while has a statement after its condition)
+			return true;
+		;;
+	[end: false]
+
+	# After a letter's typed: a line that's only ;; or } or [end is one less in than the block it closes. An if in one line
+	# (if x return;) put nothing further in, so this goes by the line above.
+	[Closes: ref Doc d;]
+		if d.language is not Syntax.PHI return;
+		int line: (d.LineOf: d.text.caret);
+		if line is 0 or d.text.caret is not (d.End_: line) return;
+		int pos: d.starts:line;
+		while pos < d.text.caret and (d.text.At: pos) is '\t'
+			pos++;
+		;;
+		int depth: pos - d.starts:line;
+		int n: d.text.caret - pos;
+		bln closes: n is 2 and (d.text.At: pos) is ';' and (d.text.At: pos + 1) is ';';
+		if n is 1 and (d.text.At: pos) is '}'
+			closes is true;
+		;;
+		if n is 4 and (d.text.At: pos) is '[' and (d.text.At: pos + 1) is 'e' and (d.text.At: pos + 2) is 'n' and (d.text.At: pos + 3) is 'd'
+			closes is true;
+		;;
+		if not closes or depth is 0 return;
+		# the last line above with something on it
+		int above_: line - 1;
+		int indent: 0;
+		bln opens: false;
+		while above_ >= 0
+			int p: d.starts:above_;
+			int stop: (d.End_: above_);
+			indent is 0;
+			while p < stop and (d.text.At: p) is '\t'
+				indent++;
+				p++;
+			;;
+			if p < stop
+				opens is (Opens: d p stop);
+				break;
+			;;
+			above_--;
+		;;
+		int wanted: indent - 1;
+		if opens
+			wanted is indent;
+		;;
+		if wanted < 0
+			wanted is 0;
+		;;
+		if depth <= wanted return;
+		int caret: d.text.caret;
+		call d.text.Select: d.starts:line + wanted d.starts:line + depth;
+		bln gone: (d.text.DeleteSelection);
+		call d.text.MoveTo: caret - (depth - wanted) false;
+		call d.Touch;
+	[end]
+
+	# the lines that are selected further in, or out
+	[Indent: ref Doc d; bln out_: false;]
+		int from: (d.text.SelectionStart);
+		int to: (d.text.SelectionEnd);
+		int first: (d.LineOf: from);
+		int last: (d.LineOf: to);
+		if last > first and to is d.starts:last
+			last--;
+		;;
+		new Buffer put;
+		int start: d.starts:first;
+		int stop: (d.End_: last);
+		while int line: first; line <= last; line++;
+			int p: d.starts:line;
+			int e: (d.End_: line);
+			if out_
+				if p < e and (d.text.At: p) is '\t'
+					p++;
+				;;
+				else
+					int spaces: 0;
+					while p < e and spaces < Docs.COLUMNS and (d.text.At: p) is ' '
+						p++;
+						spaces++;
+					;;
+				;;
+			;;
+			elif p < e
+				call put.AddByte: '\t';
+			;;
+			while p < e
+				call put.AddByte: (d.text.At: p) as u8;
+				p++;
+			;;
+			if line < last
+				call put.AddByte: '\n';
+			;;
+		;;
+		call Swap: d start stop put;
+	[end]
+
+	# start to stop put in another way, and selected
+	[Swap: ref Doc d; int start: 0; int stop: 0; Buffer put;]
+		call d.text.Break;
+		call d.text.Select: start stop;
+		bln all: (d.text.Insert: (put.Text) put.bytes.len);
+		call d.text.Break;
+		call d.text.Select: start start + put.bytes.len;
+		call d.Touch;
+	[end]
+
+	# the lines that are selected made comments, or not comments again when all of them are
+	[Comment: ref Doc d;]
+		if d.language is Syntax.NONE return;
+		u8 sign: '#';
+		if d.language is Syntax.ASSEMBLY
+			sign is ';';
+		;;
+		int first: (d.LineOf: (d.text.SelectionStart));
+		int last: (d.LineOf: (d.text.SelectionEnd));
+		if last > first and (d.text.SelectionEnd) is d.starts:last
+			last--;
+		;;
+		bln all: true;
+		int least: 1000;
+		while int line: first; line <= last; line++;
+			int p: d.starts:line;
+			int e: (d.End_: line);
+			while p < e and (Strings.IsBlank: (d.text.At: p) as u8)
+				p++;
+			;;
+			if p is e continue;
+			if p - d.starts:line < least
+				least is p - d.starts:line;
+			;;
+			if (d.text.At: p) is not sign
+				all is false;
+			;;
+		;;
+		if least is 1000 return;
+		new Buffer put;
+		int start: d.starts:first;
+		int stop: (d.End_: last);
+		while int line: first; line <= last; line++;
+			int p: d.starts:line;
+			int e: (d.End_: line);
+			bln blank: true;
+			while int k: p; k < e; k++;
+				if not (Strings.IsBlank: (d.text.At: k) as u8)
+					blank is false;
+				;;
+			;;
+			if all and not blank
+				while (d.text.At: p) is not sign
+					call put.AddByte: (d.text.At: p) as u8;
+					p++;
+				;;
+				p++;
+				if p < e and (d.text.At: p) is ' '
+					p++;
+				;;
+			;;
+			elif not blank
+				while int k: 0; k < least; k++;
+					call put.AddByte: (d.text.At: p) as u8;
+					p++;
+				;;
+				call put.AddByte: sign;
+				call put.AddByte: ' ';
+			;;
+			while p < e
+				call put.AddByte: (d.text.At: p) as u8;
+				p++;
+			;;
+			if line < last
+				call put.AddByte: '\n';
+			;;
+		;;
+		call Swap: d start stop put;
+	[end]
+}

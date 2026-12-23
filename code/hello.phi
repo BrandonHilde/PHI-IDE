@@ -199,7 +199,6 @@ phi.Drawing:OS
 		
 		#get mouse
 		
-		call OS.GetMouseData;
 		call MouseX is OS.GetMouseX;
 		call MouseY is OS.GetMouseY;
 

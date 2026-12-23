@@ -1,0 +1,25 @@
+# a program run, with an answer typed for it
+file a.phi
+|phi.A:Program
+|{
+|	str name: '';
+|	log 'who? ';
+|	ask name;
+|	log 'hello ' name '\n';
+|	exit 3;
+|}
+open {}
+open {}/a.phi
+press play
+wait 1500
+enter Ada
+wait run
+print output
+~ > phi run a.phi --target
+= who? Ada
+= hello Ada
+~ > ended with 3 after
+# what's typed once it has ended isn't the file's
+type more
+print tabs
+= [>a.phi]

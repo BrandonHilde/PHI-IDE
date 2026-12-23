@@ -3,7 +3,6 @@ phi.Hello:Bootloader
 	str hello: 'Hello, World!\r\n';
     str newline: '\r\n';
 	str name:[40];
-	int vlaue: 20;
 	
 	log 'What is your name: ';
 	ask name;
@@ -11,8 +10,6 @@ phi.Hello:Bootloader
 	log 'hello: ' name;
 	log newline;
 	log 'Press any key to continue...';
-	vlaue *= 3;
-	log vlaue;
 	
 	call Bootloader.WaitForKeyPress;
 	call Bootloader.JumpToSectorTwo;
@@ -21,6 +18,9 @@ phi.Hello:Bootloader
 phi.SectorTwo:OS
 {
 	str Greetings: 'Welcome to PHI language!';
+	int value: 20;
 	
 	log '\r\n' Greetings;
+	value is value * 3;
+	log '\r\n' value;
 }

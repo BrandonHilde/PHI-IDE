@@ -1,0 +1,90 @@
+# What's kept from one time to the next: the window's size, the folder, the files that were open, and what was chosen. It's
+# in the folder the system gives a program for that.
+use vendor.sdl3;
+use data.buffer;
+use data.json;
+use user.files;
+use user.paths;
+use user.strings;
+
+phi.Settings:Library
+{
+	str path: '';                       # '' keeps nothing (as a script's run does)
+	int width: 1280;                    # in the window's units
+	int height: 800;
+	str folder: '';
+	str files[];
+	int current: 0;
+	str target: '';
+	str phi_: '';                       # the one that was chosen, when it isn't where one's looked for
+	int letters: 14;
+	int tree: 200;                      # layout units
+	int output: 220;
+
+	[Load]
+		ptr<u8> where: (SDL.GetPrefPath: 'PHI' 'PHI-IDE');
+		if where is 0 return;
+		path is (Paths.Join: where 'settings.json');
+		call SDL.free: where;
+		new Buffer all;
+		if not (Files.IsFile: path) or not (Files.Read: path all) return;
+		new Json j;
+		if not (j.Parse: (all.Text) all.bytes.len) return;
+		width is (Number: j 'width' width 640 10000);
+		height is (Number: j 'height' height 400 10000);
+		letters is (Number: j 'letters' letters 8 40);
+		tree is (Number: j 'tree' tree 80 2000);
+		output is (Number: j 'output' output 40 4000);
+		current is (Number: j 'current' 0 0 1000);
+		folder is ('' (j.Text: (Has: j 'folder')));
+		target is ('' (j.Text: (Has: j 'target')));
+		phi_ is ('' (j.Text: (Has: j 'phi')));
+		int item: (j.First: (j.Find: 0 'files'));
+		while item >= 0
+			files++ ('' (j.Text: item));
+			item is (j.Next: item);
+		;;
+	[end]
+
+	[Has: Json j; ptr<u8> name: ''; : int]
+	[end: (j.Find: 0 name)]
+
+	[Number: Json j; ptr<u8> name: ''; int usual: 0; int least: 0; int most: 0; : int]
+		int at_: (j.Find: 0 name);
+		if not (j.Is: at_ JsonKind.NUMBER) return usual;
+		int n: (j.Whole: at_) as int;
+		if n < least or n > most return usual;
+	[end: n]
+
+	[Save]
+		if path.len is 0 return;
+		new JsonWriter w;
+		call w.Open;
+		call w.Name: 'width';
+		call w.Whole: width;
+		call w.Name: 'height';
+		call w.Whole: height;
+		call w.Name: 'letters';
+		call w.Whole: letters;
+		call w.Name: 'tree';
+		call w.Whole: tree;
+		call w.Name: 'output';
+		call w.Whole: output;
+		call w.Name: 'folder';
+		call w.Text: folder;
+		call w.Name: 'target';
+		call w.Text: target;
+		call w.Name: 'phi';
+		call w.Text: phi_;
+		call w.Name: 'current';
+		call w.Whole: current;
+		call w.Name: 'files';
+		call w.OpenList;
+		while each file in files
+			call w.Text: file;
+		;;
+		call w.CloseList;
+		call w.Close;
+		bln good: (Files.Write: path w.text);
+	[end]
+}

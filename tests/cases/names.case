@@ -1,0 +1,72 @@
+# where a name is declared, back again, and what could be written next
+file main.phi
+|use lib.greet;
+|phi.Main:Program
+|{
+|	call Greet.Hello: 'you';
+|
+|	exit 0;
+|}
+file lib/greet.phi
+|phi.Greet:Library
+|{
+|	[Hello: str name;]
+|		log 'hello ' name '\n';
+|	[end]
+|	[Hey]
+|	[end]
+|	[Bye]
+|	[end]
+|}
+open {}
+open {}/main.phi
+wait server
+key ctrl+g
+enter 4
+key end
+key left
+key left
+key left
+key left
+key left
+key left
+key left
+key left
+key left
+key f12
+wait server
+print tabs
+= [main.phi][>greet.phi]
+print caret
+= line 3 column 6 top 1
+key alt+ctrl+left
+print tabs
+= [>main.phi][greet.phi]
+print caret
+= line 4 column 20 top 1
+key ctrl+g
+enter 5
+type \tcall Greet.
+wait server
+print choices
+= Bye
+= Hello
+= Hey
+type h
+print choices
+= Hello
+= Hey
+key down
+key return
+type ;
+wait server
+print remarks
+= nothing is wrong
+print text
+= use lib.greet;
+= phi.Main:Program
+= {
+= 	call Greet.Hello: 'you';
+= 	call Greet.Hey;
+= 	exit 0;
+= }

@@ -1,0 +1,41 @@
+# files that another program changes while they're open
+file a.phi
+|one
+open {}
+open {}/a.phi
+wait 20
+write a.phi
+|two
+return
+print text
+= two
+print status
+= a.phi was changed by another program, and is read again
+type 3
+wait 20
+write a.phi
+|four
+return
+print text
+= 3two
+key ctrl+s
+print question
+= a.phi has been changed by another program since it was opened [Save anyway] [Read it again] [Cancel]
+answer 3
+print tabs
+= [>*a.phi]
+key ctrl+s
+answer 2
+print text
+= four
+type 5
+wait 20
+write a.phi
+|six
+key ctrl+s
+answer 1
+print tabs
+= [>a.phi]
+open {}/a.phi
+print text
+= f5our

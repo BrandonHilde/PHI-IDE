@@ -1,0 +1,399 @@
+# A script that uses the window as somebody would, for the tests (phi-ide --script FILE): no window is shown, no dialog
+# opened and nothing kept. Each line is one thing to do, places being in layout units from the top left:
+#
+#   open PATH            size W H               key ctrl+shift+s     (ctrl is Cmd on a Mac)
+#   type TEXT            click X Y [TIMES]      press new|open|save|target|build|play
+#   enter TEXT           drag X Y X Y           tab N   cross N   row NAME   answer N   target N
+#   chosen PATH          wheel X Y ROWS         wait run|server|MS
+#   write FROM TO        return              (another program changes a file; the window's come back to)
+#   shot FILE            print text|output|status|remarks|caret|tabs|tree|choices|question|selected
+#
+# (type's \n is Enter and its \t is Tab, as keys; enter is type and Enter; chosen is what an open dialog is answered with)
+use vendor.sdl3;
+use data.buffer;
+use user.files;
+use user.strings;
+use ide.docs;
+use ide.editor;
+use ide.gfx;
+use ide.runs;
+use ide.server;
+use ide.shell;
+use ide.tree;
+
+phi.Script:Library
+{
+	const int LONGEST: 15000;           # ms that anything's waited for
+
+	bln failed: false;
+
+	[Run: ptr<u8> path: ''; : bln]
+		new Buffer all;
+		if not (Files.Read: path all)
+			log 'can\'t read ' path '\n';
+			return false;
+		;;
+		new Pieces lines;
+		call lines.Lines: (all.Text);
+		Editor.caret_on is true;
+		while each line in lines.parts
+			if line.len is 0 or line:0 is '#' continue;
+			int space: (Strings.Find: line ' ' 0);
+			str word: line;
+			str rest: '';
+			if space > 0
+				word is (Strings.Part: line 0 space);
+				rest is (Strings.Part: line space + 1);
+			;;
+			if not (Do: word rest)
+				log 'script: ' line '?\n';
+				return false;
+			;;
+			call Shell.Tick;
+			if not Shell.running
+				log 'ended\n';
+				return not failed;
+			;;
+			call Shell.Draw;
+			Editor.caret_on is true;
+		;;
+	[end: not failed]
+
+	[Number: Pieces words; int i: 0; int usual: 0; : int]
+		if i >= words.parts.len return usual;
+		int n: 0;
+		bln minus: false;
+		while int k: 0; k < words.parts:i.len; k++;
+			u8 c: words.parts:i:k as u8;
+			if c is '-'
+				minus is true;
+			;;
+			elif c >= '0' and c <= '9'
+				n is n * 10 + c - '0';
+			;;
+		;;
+		if minus return 0 - n;
+	[end: n]
+
+	[Middle: Pane p; int clicks: 1;]
+		call Shell.Moved: p.x + p.w / 2 (p.y + p.h / 2);
+		call Shell.Down: p.x + p.w / 2 (p.y + p.h / 2) clicks false;
+		call Shell.Up: p.x + p.w / 2 (p.y + p.h / 2);
+	[end]
+
+	[Do: str word; str rest; : bln]
+		new Pieces words;
+		call words.Words: rest;
+		if (Strings.Same: word 'open')
+			if not (Shell.OpenPath: rest)
+				log 'not opened: ' Shell.note '\n';
+			;;
+			return true;
+		;;
+		if (Strings.Same: word 'size')
+			bln ok: (SDL.SetWindowSize: Gfx.window (Number: words 0 1280) (Number: words 1 800));
+			ok is (SDL.SyncWindow: Gfx.window);
+			call Gfx.Measure;
+			call Shell.Place;
+			return true;
+		;;
+		if (Strings.Same: word 'key') return (Key: rest);
+		if (Strings.Same: word 'type')
+			call Type: rest;
+			return true;
+		;;
+		if (Strings.Same: word 'enter')
+			call Type: rest;
+			call Shell.Key: SDL.SDLK_RETURN false false false;
+			return true;
+		;;
+		if (Strings.Same: word 'click')
+			int x: (Gfx.S: (Number: words 0 0));
+			int y: (Gfx.S: (Number: words 1 0));
+			call Shell.Moved: x y;
+			call Shell.Down: x y (Number: words 2 1) false;
+			call Shell.Up: x y;
+			return true;
+		;;
+		if (Strings.Same: word 'drag')
+			call Shell.Down: (Gfx.S: (Number: words 0 0)) (Gfx.S: (Number: words 1 0)) 1 false;
+			call Shell.Moved: (Gfx.S: (Number: words 2 0)) (Gfx.S: (Number: words 3 0));
+			call Shell.Up: (Gfx.S: (Number: words 2 0)) (Gfx.S: (Number: words 3 0));
+			return true;
+		;;
+		if (Strings.Same: word 'wheel')
+			call Shell.Wheel: (Gfx.S: (Number: words 0 0)) (Gfx.S: (Number: words 1 0)) 0 (Number: words 2 0) / 3.0;
+			return true;
+		;;
+		if (Strings.Same: word 'press')
+			str names: 'new' 'open' 'save' 'target' 'build' 'play';
+			while int i: 0; i < names.len; i++;
+				if (Strings.Same: rest names:i)
+					call Middle: Shell.buttons:i 1;
+					return true;
+				;;
+			;;
+			return false;
+		;;
+		if (Strings.Same: word 'tab')
+			Pane p;
+			call Shell.TabAt: (Number: words 0 1) - 1 p;
+			call Middle: p 1;
+			return true;
+		;;
+		if (Strings.Same: word 'cross')
+			Pane p;
+			call Shell.TabAt: (Number: words 0 1) - 1 p;
+			call Shell.Down: p.x + p.w - (Gfx.S: 12) (p.y + p.h / 2) 1 false;
+			call Shell.Up: 0 0;
+			return true;
+		;;
+		if (Strings.Same: word 'answer')
+			Pane p;
+			call Shell.AnswerAt: (Number: words 0 1) - 1 p;
+			call Middle: p 1;
+			return true;
+		;;
+		if (Strings.Same: word 'target')
+			Pane p;
+			call Middle: Shell.buttons:(Shell.TARGET) 1;
+			call Shell.MenuAt: (Number: words 0 1) - 1 p;
+			call Middle: p 1;
+			return true;
+		;;
+		if (Strings.Same: word 'row')
+			while int i: 0; i < Tree.rows.len; i++;
+				if (Strings.Same: Tree.rows:i.name rest)
+					int y: Shell.tree.y + (i - Tree.top + 1) * (Tree.RowHeight) + (Gfx.S: 8);
+					call Shell.Down: (Gfx.S: 60) y 1 false;
+					call Shell.Up: (Gfx.S: 60) y;
+					return true;
+				;;
+			;;
+			log 'no ' rest ' in the tree\n';
+			failed is true;
+			return true;
+		;;
+		if (Strings.Same: word 'chosen')
+			if Shell.dialog is 0
+				log 'no dialog is open\n';
+				failed is true;
+				return true;
+			;;
+			int n: 0;
+			while n < rest.len
+				Shell.chosen:n is rest:n as u8;
+				n++;
+			;;
+			Shell.chosen:n is 0;
+			Shell.chosen_ is 1;
+			if rest.len is 0
+				Shell.chosen_ is 2;
+			;;
+			return true;
+		;;
+		if (Strings.Same: word 'wait')
+			call Wait: rest (Number: words 0 0);
+			return true;
+		;;
+		if (Strings.Same: word 'shot')
+			call Shell.Draw;
+			if not (Gfx.Shot: rest)
+				log 'no picture: ' Gfx.error '\n';
+				failed is true;
+			;;
+			return true;
+		;;
+		if (Strings.Same: word 'write')
+			if words.parts.len is not 2 return false;
+			if not (Files.Copy: words.parts:0 words.parts:1)
+				log 'not written: ' words.parts:1 '\n';
+				failed is true;
+			;;
+			return true;
+		;;
+		if (Strings.Same: word 'return')
+			call Shell.Return;
+			return true;
+		;;
+		if (Strings.Same: word 'print') return (Print: rest);
+	[end: false]
+
+	[Wait: str what; int ms: 0;]
+		u64 begun: (SDL.GetTicks);
+		while true
+			call Shell.Tick;
+			u64 gone: (SDL.GetTicks) - begun;
+			if (Strings.Same: what 'run')
+				if not Runs.going return;
+			;;
+			elif (Strings.Same: what 'server')
+				if not (Server.Busy) return;
+			;;
+			elif gone >= ms as u64 return;
+			if gone > LONGEST
+				log 'waited too long for ' what '\n';
+				failed is true;
+				return;
+			;;
+			call SDL.Delay: 2;
+		;;
+	[end]
+
+	[Type: str text;]
+		int i: 0;
+		while i < text.len
+			if text:i is '\\' and i + 1 < text.len
+				if text:(i + 1) is 'n'
+					call Shell.Key: SDL.SDLK_RETURN false false false;
+					i++ 2;
+					continue;
+				;;
+				if text:(i + 1) is 't'
+					call Shell.Key: SDL.SDLK_TAB false false false;
+					i++ 2;
+					continue;
+				;;
+			;;
+			int n: (Docs.Size: text:i as u8);
+			call Shell.Typed: (Strings.Part: text i n);
+			i++ n;
+		;;
+	[end]
+
+	[Key: str name; : bln]
+		bln ctrl: false;
+		bln shift: false;
+		bln alt: false;
+		str rest: name;
+		while true
+			if (Strings.Starts: rest 'ctrl+')
+				ctrl is true;
+				rest is (Strings.Part: rest 5);
+			;;
+			elif (Strings.Starts: rest 'shift+')
+				shift is true;
+				rest is (Strings.Part: rest 6);
+			;;
+			elif (Strings.Starts: rest 'alt+')
+				alt is true;
+				rest is (Strings.Part: rest 4);
+			;;
+			else
+				break;
+			;;
+		;;
+		u32 key: 0;
+		if rest.len is 1
+			key is rest:0 as u32;
+		;;
+		else
+			key is (SDL.GetKeyFromName: rest);
+		;;
+		if key is 0 return false;
+		call Shell.Key: key ctrl shift alt;
+	[end: true]
+
+	[Lines: ptr<u8> text: '';]
+		log text;
+		int n: (Strings.Length: text);
+		if n is 0 or text:(n - 1) is not '\n'
+			log '\n';
+		;;
+	[end]
+
+	[Print: str what; : bln]
+		ref Doc d: Docs.current;
+		if (Strings.Same: what 'output')
+			call Lines: (Runs.output.text.Contents);
+			return true;
+		;;
+		if (Strings.Same: what 'tabs')
+			while each o in Docs.open
+				str sign: '';
+				if o is d
+					sign++ '>';
+				;;
+				if (o.Modified)
+					sign++ '*';
+				;;
+				log '[' sign o.name ']';
+			;;
+			log '\n';
+			return true;
+		;;
+		if (Strings.Same: what 'tree')
+			while each r in Tree.rows
+				while int k: 0; k < r.depth; k++;
+					log '  ';
+				;;
+				str slash: '';
+				if r.folder
+					slash is '/';
+				;;
+				log r.name slash '\n';
+			;;
+			return true;
+		;;
+		if (Strings.Same: what 'question')
+			if Shell.question is Shell.NO_QUESTION
+				log 'no question\n';
+				return true;
+			;;
+			log Shell.asks;
+			while each a in Shell.answers
+				log ' [' a ']';
+			;;
+			log '\n';
+			return true;
+		;;
+		if (Strings.Same: what 'status')
+			u32 colour: 0;
+			log (Shell.Message: addr colour) '\n';
+			return true;
+		;;
+		if (Strings.Same: what 'choices')
+			if not Shell.choosing
+				log 'no choices\n';
+				return true;
+			;;
+			while each f in Shell.fits
+				log Server.choices:f.label '\n';
+			;;
+			return true;
+		;;
+		if d is empty
+			log 'no file\n';
+			return true;
+		;;
+		if (Strings.Same: what 'text')
+			call Lines: (d.text.Contents);
+			return true;
+		;;
+		if (Strings.Same: what 'caret')
+			log 'line ' (d.LineOf: d.text.caret) + 1 ' column ' (Editor.ColumnOf: d d.text.caret) + 1 ' top ' d.top + 1 '\n';
+			return true;
+		;;
+		if (Strings.Same: what 'selected')
+			u8 some[1000];
+			some:0 is 0;
+			int n: (d.text.CopySelection: addr some 999);
+			some:n is 0;
+			call Lines: addr some;
+			return true;
+		;;
+		if (Strings.Same: what 'remarks')
+			if d.remarks.len is 0
+				log 'nothing is wrong\n';
+			;;
+			while each r in d.remarks
+				str kind: 'error';
+				if r.severity > 1
+					kind is 'warning';
+				;;
+				log r.line + 1 ':' r.from + 1 '-' r.line2 + 1 ':' r.to + 1 ' ' kind ': ' r.message '\n';
+			;;
+			return true;
+		;;
+	[end: false]
+}

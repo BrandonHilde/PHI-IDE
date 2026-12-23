@@ -1,0 +1,346 @@
+# The files that are open: their text, where each line starts, what's wrong in them, and what's shown of them.
+use editlib;
+use data.buffer;
+use user.files;
+use user.paths;
+use user.strings;
+use ide.syntax;
+
+# something the compiler has said of a file
+struct.Remark
+{
+	int line;                       # from 0
+	int from;                       # and where in it, in UTF-16's units, as phi lsp counts
+	int line2;
+	int to;
+	int severity;                   # 1 an error, 2 a warning
+	new str message;
+}
+
+struct.Doc
+{
+	new str path;                   # '' while it's never been saved
+	new str name;
+	ptr<EdText> text;
+	int language;
+	bln fixed;                      # it can't be typed in (the output)
+	bln crlf;                       # its lines ended with \r\n, and will again
+	i64 written;                    # when its file was, as this has it
+
+	int version;                    # one more with each change
+	int looked;                     # the version starts and states are of
+	int starts[];                   # each line's first letter
+	u8 states[];                    # and Syntax's state there
+	int widest;                     # the longest line's bytes
+
+	int top;                        # the first line shown
+	int left;                       # and column
+	new Remark remarks[];
+	int told;                       # the version phi lsp has been given (-1: it doesn't know this file)
+	int changed_ms;                 # when it last changed
+	int kept_size;                  # what its file has: the text's bytes, and a number made of them
+	u64 kept_sum;
+	int compared;                   # the version that was last compared with that, and whether it differs
+	bln differs;
+
+	# where its lines start, and what they start in, of its text now
+	[Look]
+		if looked is version return;
+		looked is version;
+		starts.len is 0;
+		states.len is 0;
+		widest is 0;
+		ptr<u8> all: (text.Contents);
+		int n: (text.Length);
+		int state: 0;
+		int from: 0;
+		Syntax.painting is false;
+		while true
+			int to: from;
+			while to < n and all:to is not '\n'
+				to++;
+			;;
+			starts++ from;
+			states++ state as u8;
+			if to - from > widest
+				widest is to - from;
+			;;
+			if to >= n break;
+			state is (Syntax.Line: all + from to - from state language);
+			from is to + 1;
+		;;
+		Syntax.painting is true;
+	[end]
+
+	[Lines: : int]
+		call Look;
+	[end: starts.len]
+
+	# where a line ends: at its new line, or the text's end
+	[End_: int line: 0; : int]
+		call Look;
+		if line + 1 < starts.len return starts:(line + 1) - 1;
+	[end: (text.Length)]
+
+	[LineOf: int pos: 0; : int]
+		call Look;
+		int low: 0;
+		int high: starts.len - 1;
+		while low < high
+			int mid: (low + high + 1) / 2;
+			if starts:mid <= pos
+				low is mid;
+			;;
+			else
+				high is mid - 1;
+			;;
+		;;
+	[end: low]
+
+	# it has changed
+	[Touch]
+		version++;
+		changed_ms is (OS.GetTicks) as int;
+	[end]
+
+	# where a place in a line is, given in UTF-16's units
+	[Place: int line: 0; int units: 0; : int]
+		call Look;
+		if line < 0 return 0;
+		if line >= starts.len return (text.Length);
+		int pos: starts:line;
+		int stop: (End_: line);
+		while units > 0 and pos < stop
+			int c: (text.At: pos);
+			int size: (Docs.Size: c);
+			units--;
+			if size is 4
+				units--;
+			;;
+			pos is pos + size;
+		;;
+		if pos > stop
+			pos is stop;
+		;;
+	[end: pos]
+
+	# and the other way: how many units into its line a place is
+	[Units: int pos: 0; : int]
+		int at_: starts:(LineOf: pos);
+		int units: 0;
+		while at_ < pos
+			int size: (Docs.Size: (text.At: at_));
+			units++;
+			if size is 4
+				units++;
+			;;
+			at_ is at_ + size;
+		;;
+	[end: units]
+
+	# does it differ from what's in its file? (Undoing back to that is the same as not having changed it)
+	[Modified: : bln]
+		if fixed or not text.changed return false;
+		if compared is not version
+			compared is version;
+			differs is (text.Length) is not kept_size;
+			if not differs
+				differs is (Sum) is not kept_sum;
+			;;
+		;;
+	[end: differs]
+
+	[Sum: : u64]
+		ptr<u8> all: (text.Contents);
+		int n: (text.Length);
+		u64 sum: 14695981039346656037;
+		while int i: 0; i < n; i++;
+			sum is (sum ^ all:i) * 1099511628211;
+		;;
+	[end: sum]
+
+	# its text is what its file has now
+	[Kept]
+		call text.Saved;
+		kept_size is (text.Length);
+		kept_sum is (Sum);
+		compared is 0;
+	[end]
+}
+
+phi.Docs:Library
+{
+	const int COLUMNS: 4;               # a tab goes to the next column that's a multiple of this
+
+	ref Doc open[];
+	ref Doc current;                    # the one that's shown, or none
+	int untitled: 0;
+	str error: '';
+
+	# the bytes of the letter that starts with this one
+	[Size: int c: 0; : int]
+		if c < 0xC0 return 1;
+		if c < 0xE0 return 2;
+		if c < 0xF0 return 3;
+	[end: 4]
+
+	[New: : ref Doc]
+		ref Doc d: new Doc;
+		d.text is (Ed.New: 0);
+		untitled++;
+		d.name is ('untitled-' untitled '.phi');
+		d.language is Syntax.PHI;
+		d.version is 1;
+		d.told is -1;
+		open++ d;
+	[end: d]
+
+	# where a file is in open, or -1
+	[Find: ptr<u8> path: ''; : int]
+		while int i: 0; i < open.len; i++;
+			if open:i.path.len > 0 and (SamePath: open:i.path path) return i;
+		;;
+	[end: -1]
+
+	[SamePath: ptr<u8> a: ''; ptr<u8> b: ''; : bln]
+		if HostStartup.ANY_CASE
+			str x: (Strings.Replace: (Strings.Lower: a) '\\' '/');
+			str y: (Strings.Replace: (Strings.Lower: b) '\\' '/');
+			return (Strings.Same: x y);
+		;;
+	[end: (Strings.Same: a b)]
+
+	# a file opened, or the one that's open already; none, and why in error
+	[Open_: ptr<u8> where: ''; : ref Doc]
+		str path: (Paths.Full: where);
+		int had: (Find: path);
+		if had >= 0
+			ref Doc d: open:had;
+			return d;
+		;;
+		ref Doc d: new Doc;
+		d.path is path;
+		d.name is (Paths.Name: path);
+		d.language is (Syntax.Of: path);
+		d.text is (Ed.New: 0);
+		d.version is 1;
+		d.told is -1;
+		if not (Load: d)
+			call Ed.Free: d.text;
+			free d;
+			return empty;
+		;;
+		open++ d;
+	[end: d]
+
+	# a file's text read into it, as it is now
+	[Load: ref Doc d; : bln]
+		int size: 0;
+		ptr<u8> bytes: (Files.Load: d.path addr size);
+		if bytes is 0
+			error is ('can\'t read ' d.path);
+			return false;
+		;;
+		int n: 0;
+		d.crlf is false;
+		while int i: 0; i < size; i++;
+			if bytes:i is 0
+				free bytes;
+				error is (d.name ' isn\'t text');
+				return false;
+			;;
+			if bytes:i is '\r' and i + 1 < size and bytes:(i + 1) is '\n'
+				d.crlf is true;
+				continue;
+			;;
+			bytes:n is bytes:i;
+			n++;
+		;;
+		int caret: d.text.caret;
+		bln fits: (d.text.Set: bytes n);
+		free bytes;
+		if not fits
+			error is (d.name ' is too big (more than 64 MB)');
+			return false;
+		;;
+		call d.text.MoveTo: caret false;
+		d.written is (Files.Written: d.path);
+		call d.Touch;
+		call d.Kept;
+	[end: true]
+
+	# it, in its file; false, and why in error
+	[Save: ref Doc d; : bln]
+		new Buffer all;
+		ptr<u8> bytes: (d.text.Contents);
+		int n: (d.text.Length);
+		if d.crlf
+			while int i: 0; i < n; i++;
+				if bytes:i is '\n'
+					call all.AddByte: '\r';
+				;;
+				call all.AddByte: bytes:i;
+			;;
+		;;
+		else
+			call all.AddBytes: bytes n;
+		;;
+		# (beside it first, then in its place, so that nothing leaves half a file; where that can't be, straight into it)
+		str beside: (d.path '.saving');
+		bln good: false;
+		if (Files.Write: beside all)
+			good is (Files.Replace: beside d.path);
+			if not good
+				call Files.Delete: beside;
+			;;
+		;;
+		if not good
+			good is (Files.Write: d.path all);
+		;;
+		if not good
+			error is ('can\'t write ' d.path);
+			return false;
+		;;
+		call d.Kept;
+		d.written is (Files.Written: d.path);
+	[end: true]
+
+	[Named: ref Doc d; ptr<u8> path: '';]
+		d.path is (Paths.Full: path);
+		d.name is (Paths.Name: d.path);
+		int now: (Syntax.Of: d.path);
+		if now is not d.language
+			d.language is now;
+			call d.Touch;
+		;;
+	[end]
+
+	# has its file changed since this read or wrote it?
+	[Stale: ref Doc d; : bln]
+		if d.path.len is 0 or not (Files.IsFile: d.path) return false;
+	[end: (Files.Written: d.path) is not d.written]
+
+	[Close: ref Doc which;]
+		ref Doc d: which;                   # (which may be current itself, which changes here)
+		int i: 0;
+		while i < open.len and open:i is not d
+			i++;
+		;;
+		if i is open.len return;
+		while int k: i; k + 1 < open.len; k++;
+			open:k is open:(k + 1);
+		;;
+		open.len is open.len - 1;
+		if current is d
+			current is empty;
+			if open.len > 0
+				if i >= open.len
+					i is open.len - 1;
+				;;
+				current is open:i;
+			;;
+		;;
+		call Ed.Free: d.text;
+		free d;
+	[end]
+}

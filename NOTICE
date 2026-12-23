@@ -1,0 +1,13 @@
+PHI-IDE has in it, each under its own licence:
+
+- Source Code Pro (assets/code.otf), copyright 2023 Adobe, with Reserved Font Name "Source": the SIL
+  Open Font License 1.1, in assets/code.LICENSE.
+- Liberation Sans (assets/ui.ttf), copyright 2010 Google Corporation and 2012 Red Hat, Inc., with
+  Reserved Font Names "Arimo", "Tinos", "Cousine" and "Liberation": the SIL Open Font License 1.1, in
+  assets/ui.LICENSE.
+- The PHI Code Library's editlib, fontlib, imagelib, svglib, vectorlib and corelib
+  (https://github.com/BrandonHilde/PHI-Code-Library), whose LICENSE and NOTICE say what they come
+  from; build.phi puts its NOTICE beside the program.
+- PHI's standard library (https://github.com/BrandonHilde/PHI).
+
+It uses SDL3 (https://libsdl.org), under the zlib licence.

@@ -1,0 +1,31 @@
+file a.phi
+|phi.A:Program
+|{
+|	int n: 3;
+|	log m;
+|	log k;
+|	exit 0;
+|}
+open {}
+open {}/a.phi
+wait server
+print remarks
+~ 4:6-4:7 error: unknown name 'm'
+~ 5:6-5:7 error: unknown name 'k'
+print status
+= 2 errors (F8 goes to the next)
+key f8
+print caret
+= line 4 column 9 top 1
+print status
+~ unknown name 'm'
+key delete
+type n
+key f8
+print caret
+= line 5 column 9 top 1
+key delete
+type n
+wait server
+print remarks
+= nothing is wrong

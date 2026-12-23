@@ -1,0 +1,232 @@
+# PHI-IDE: an editor for PHI that builds and runs what's written in it. phi does the building, so it does what phi does:
+# kernels and boot disks started in QEMU, and programs for macOS, Linux and Windows.
+#
+#   phi-ide [a folder, or files]
+#
+# This is the start of it, and the loop that gives what SDL says to ide/shell.phi.
+use vendor.sdl3;
+use user.environment;
+use user.strings;
+use ide.docs;
+use ide.editor;
+use ide.gfx;
+use ide.runs;
+use ide.script;
+use ide.server;
+use ide.settings;
+use ide.shell;
+use ide.tree;
+
+phi.PhiIde:Program
+{
+	const int BLINK: 530;               # ms the caret's shown, and then not
+
+	u64 blinked: 0;
+	u64 closed_tab: 0;                  # when Cmd+W was pressed (see Handle)
+
+	str script: '';
+	str asked[];
+	while int i: 0; i < (Environment.Count); i++;
+		str word: ('' (Environment.Argument: i));
+		if (Strings.Same: word '--script') and i + 1 < (Environment.Count)
+			i++;
+			script is ('' (Environment.Argument: i));
+			continue;
+		;;
+		if (Strings.Same: word '--help') or (Strings.Same: word '-h')
+			log 'phi-ide [a folder, or files]\n';
+			exit 0;
+		;;
+		if (Strings.Starts: word '-psn') continue;      # (macOS says this to a program opened from Finder)
+		asked++ word;
+	;;
+	bln hidden: script.len > 0;
+
+	bln ok: (SDL.SetAppMetadata: 'PHI-IDE' '2.0' 'phi.ide');
+	ok is (SDL.SetHint: 'SDL_QUIT_ON_LAST_WINDOW_CLOSE' '0');
+	ok is (SDL.SetHint: 'SDL_MOUSE_FOCUS_CLICKTHROUGH' '1');
+	ok is (SDL.SetHint: 'SDL_VIDEO_ALLOW_SCREENSAVER' '1');
+	if not (SDL.Init: SDL.INIT_VIDEO)
+		log 'phi-ide: no window: ' (SDL.GetError) '\n';
+		exit 1;
+	;;
+	if not hidden call Settings.Load;
+	Gfx.code_size is Settings.letters;
+	if not (Gfx.Start: Settings.width Settings.height hidden)
+		log 'phi-ide: ' Gfx.error '\n';
+		exit 1;
+	;;
+	call EditLib.Start;
+	call Runs.Start;
+	Shell.quiet is hidden;
+	call Shell.Start;
+	call Shell.Title;
+	if hidden
+		bln good: (Script.Run: script);
+		call Runs.Stop;
+		call Server.Stop;
+		if good exit 0;
+		exit 1;
+	;;
+
+	call Restore;
+	ok is (SDL.StartTextInput: Gfx.window);
+	SDL_Event event;
+	while Shell.running
+		bln got: (SDL.WaitEventTimeout: addr event (Idle));
+		while got
+			call Handle: event;
+			got is (SDL.PollEvent: addr event);
+		;;
+		call Shell.Tick;
+		u64 ms: (SDL.GetTicks);
+		if ms - blinked >= BLINK as u64
+			blinked is ms;
+			Editor.caret_on is not Editor.caret_on;
+			Shell.dirty is true;
+		;;
+		if Shell.dirty
+			call Shell.Draw;
+			ok is (SDL.RenderPresent: Gfx.renderer);
+		;;
+	;;
+	call Keep;
+	call Runs.Stop;
+	call Server.Stop;
+	call SDL.Quit;
+	exit 0;
+
+	# how long there's nothing to look at but the window, in ms
+	[Idle: : int]
+		if Runs.going or (Server.Busy) or Shell.drag is not Shell.NOTHING return 15;
+	[end: 100]
+
+	# what was asked for, or what was open last time
+	[Restore]
+		bln good: false;
+		if asked.len > 0
+			while each path in asked
+				good is (Shell.OpenPath: path);
+			;;
+			if Tree.root.len > 0 return;
+			if Docs.current exists
+				# (a file by itself: the folder it's in)
+				ref Doc d: Docs.current;
+				good is (Shell.OpenFolder: (Paths.Folder: d.path));
+			;;
+			return;
+		;;
+		if Settings.folder.len > 0
+			good is (Shell.OpenFolder: Settings.folder);
+		;;
+		while each path in Settings.files
+			if (Files.IsFile: path)
+				good is (Shell.OpenPath: path);
+			;;
+		;;
+		if Settings.current < Docs.open.len
+			ref Doc d: Docs.open:(Settings.current);
+			call Shell.Show: d;
+		;;
+		Shell.note is '';
+		if not Server.its.going call Server.Start: '';
+	[end]
+
+	[Keep]
+		int w: 0;
+		int h: 0;
+		bln ok: (SDL.GetWindowSize: Gfx.window addr w addr h);
+		Settings.width is w;
+		Settings.height is h;
+		Settings.folder is Tree.root;
+		Settings.files.len is 0;
+		while int i: 0; i < Docs.open.len; i++;
+			if Docs.open:i.path.len is 0 continue;
+			if Docs.open:i is Docs.current
+				Settings.current is Settings.files.len;
+			;;
+			Settings.files++ Docs.open:i.path;
+		;;
+		Settings.target is Shell.targets:(Shell.target);
+		Settings.letters is Gfx.code_size;
+		Settings.tree is Shell.tree_w;
+		Settings.output is Shell.out_h;
+		call Settings.Save;
+	[end]
+
+	[Handle: SDL_Event e;]
+		u32 kind: e.type;
+		if kind is SDL.EVENT_QUIT
+			call Shell.Quit: false;
+		;;
+		elif kind is SDL.EVENT_WINDOW_CLOSE_REQUESTED
+			# (Cmd+W closes a file here, and SDL's own menu on a Mac says the window's to close at the same time)
+			if closed_tab is 0 or (SDL.GetTicks) - closed_tab > 500 call Shell.Quit: false;
+		;;
+		elif kind is SDL.EVENT_WINDOW_PIXEL_SIZE_CHANGED or kind is SDL.EVENT_WINDOW_RESIZED or kind is SDL.EVENT_WINDOW_DISPLAY_SCALE_CHANGED
+			call Gfx.Measure;
+			call Shell.Place;
+		;;
+		elif kind is SDL.EVENT_WINDOW_EXPOSED
+			Shell.dirty is true;
+		;;
+		elif kind is SDL.EVENT_WINDOW_FOCUS_GAINED
+			call Shell.Return;
+		;;
+		elif kind is SDL.EVENT_KEY_DOWN
+			ptr<SDL_KeyboardEvent> key: addr e as ptr<SDL_KeyboardEvent>;
+			bln ctrl: (key.mod & SDL.KMOD_CTRL) is not 0;
+			bln shift: (key.mod & SDL.KMOD_SHIFT) is not 0;
+			bln alt: (key.mod & SDL.KMOD_ALT) is not 0;
+			if Shell.mac
+				ctrl is (key.mod & SDL.KMOD_GUI) is not 0 or (ctrl and key.key is SDL.SDLK_TAB);
+				if ctrl and key.key is SDL.SDLK_W
+					closed_tab is (SDL.GetTicks);
+				;;
+			;;
+			elif ctrl and alt
+				ctrl is false;              # (AltGr, which writes letters)
+			;;
+			blinked is (SDL.GetTicks);
+			call Shell.Key: key.key ctrl shift alt;
+		;;
+		elif kind is SDL.EVENT_TEXT_INPUT
+			ptr<SDL_TextInputEvent> typed: addr e as ptr<SDL_TextInputEvent>;
+			blinked is (SDL.GetTicks);
+			call Shell.Typed: typed.text;
+		;;
+		elif kind is SDL.EVENT_MOUSE_MOTION
+			ptr<SDL_MouseMotionEvent> motion: addr e as ptr<SDL_MouseMotionEvent>;
+			call Shell.Moved: (motion.x * Gfx.density) as int (motion.y * Gfx.density) as int;
+		;;
+		elif kind is SDL.EVENT_MOUSE_BUTTON_DOWN
+			ptr<SDL_MouseButtonEvent> down: addr e as ptr<SDL_MouseButtonEvent>;
+			if down.button is SDL.BUTTON_LEFT
+				blinked is (SDL.GetTicks);
+				bln held: (SDL.CaptureMouse: true);
+				bln shift: ((SDL.GetModState) & SDL.KMOD_SHIFT) is not 0;
+				call Shell.Down: (down.x * Gfx.density) as int (down.y * Gfx.density) as int down.clicks shift;
+			;;
+		;;
+		elif kind is SDL.EVENT_MOUSE_BUTTON_UP
+			ptr<SDL_MouseButtonEvent> up: addr e as ptr<SDL_MouseButtonEvent>;
+			if up.button is SDL.BUTTON_LEFT
+				bln held: (SDL.CaptureMouse: false);
+				call Shell.Up: (up.x * Gfx.density) as int (up.y * Gfx.density) as int;
+			;;
+		;;
+		elif kind is SDL.EVENT_MOUSE_WHEEL
+			ptr<SDL_MouseWheelEvent> wheel: addr e as ptr<SDL_MouseWheelEvent>;
+			call Shell.Wheel: (wheel.mouse_x * Gfx.density) as int (wheel.mouse_y * Gfx.density) as int wheel.x wheel.y;
+		;;
+		elif kind is SDL.EVENT_WINDOW_MOUSE_LEAVE
+			call Shell.Moved: -1 -1;
+		;;
+		elif kind is SDL.EVENT_DROP_FILE
+			ptr<SDL_DropEvent> drop: addr e as ptr<SDL_DropEvent>;
+			if drop.data is not 0
+				bln good: (Shell.OpenPath: drop.data);
+			;;
+		;;
+	[end]
+}

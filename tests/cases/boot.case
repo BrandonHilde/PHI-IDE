@@ -1,0 +1,20 @@
+# a boot disk started in QEMU, and stopped
+needs qemu-system-i386
+file boot.phi
+|phi.Hello:Bootloader
+|{
+|	log 'booted';
+|	while true
+|	;;
+|}
+open {}
+open {}/boot.phi
+key f5
+wait 4000
+key shift+f5
+wait run
+print output
+= > phi run boot.phi
+~ built
+= booted
+= > stopped

@@ -1,0 +1,54 @@
+# a new file named as it's saved, and nothing closed with changes unasked
+file old.phi
+|phi.Old:Library
+|{
+|}
+open {}
+key ctrl+n
+type phi.New:Library
+print tabs
+= [>*untitled-1.phi]
+key ctrl+s
+chosen
+print tabs
+= [>*untitled-1.phi]
+key ctrl+s
+chosen {}/new
+print tabs
+= [>new.phi]
+print status
+= saved new.phi
+print tree
+= new.phi
+= old.phi
+type  x
+row old.phi
+print tabs
+= [*new.phi][>old.phi]
+cross 1
+print question
+= new.phi has changes that aren't saved [Save] [Don't save] [Cancel]
+answer 3
+print tabs
+= [*new.phi][>old.phi]
+cross 1
+answer 1
+print tabs
+= [>old.phi]
+row new.phi
+print text
+= phi.New:Library x
+type y
+key ctrl+w
+key escape
+print tabs
+= [old.phi][>*new.phi]
+key ctrl+w
+answer 2
+print tabs
+= [>old.phi]
+key ctrl+w
+print tabs
+=
+print text
+= no file

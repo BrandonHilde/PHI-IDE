@@ -1,0 +1,417 @@
+# What's been started: phi, or an assembler and QEMU, one after another, what they write shown in the output as it comes,
+# and what's typed there given to them.
+use editlib;
+use data.buffer;
+use user.environment;
+use user.files;
+use user.paths;
+use user.programs;
+use user.strings;
+use ide.docs;
+use ide.settings;
+use ide.syntax;
+
+struct.Step
+{
+	str words[];                    # a program and its arguments
+}
+
+phi.Runs:Library
+{
+	const int MOST: 4194304;            # the output's bytes: past it, the first half goes
+
+	str phi_: '';                       # the phi that's used, or '' when there's none
+	str version: '';
+	str path: '';                       # the folders programs are looked for in
+	str host: 'linux64';                # this computer's, as --target names it
+	ref Doc output;
+	new Step steps[];                   # still to be started
+	str folder: '';
+	new Command now;
+	bln going: false;
+	int read: 0;                        # how much of what it wrote has been shown
+	int begun: 0;
+	str typed: '';                      # what's been typed for it, and not sent yet
+	bln fresh: false;                   # there's new output to follow
+	bln spoken: false;                  # something's been typed for it
+
+	[Start]
+		ref Doc d: new Doc;
+		d.text is (Ed.New: 0);
+		d.text.undo_most is 0;
+		d.name is 'Output';
+		d.fixed is true;
+		d.version is 1;
+		output is d;
+		if HostStartup.ANY_CASE
+			host is 'windows64';
+		;;
+		elif (Files.IsFolder: '/System/Library/CoreServices')
+			host is 'macos';
+		;;
+		call Look;
+		call FindPhi;
+	[end]
+
+	# Where programs are looked for: PATH, and the folders they're usually put in that aren't in it. A Mac's Finder gives a
+	# program next to none, so there it's asked of the shell too, if phi isn't in those.
+	[Look]
+		ptr<u8> its: (Environment.Find: 'PATH');
+		path is '';
+		if its is not 0
+			path is ('' its);
+		;;
+		if HostStartup.ANY_CASE return;
+		str home: '';
+		bln known: (Environment.Home: home);
+		str usual: '/opt/homebrew/bin' '/usr/local/bin' '~/.local/bin' '~/bin';
+		while each folder_ in usual
+			str one: folder_;
+			if one:0 is '~'
+				one is (home (Strings.Part: one 1));
+			;;
+			call More: one;
+		;;
+		if (Strings.Same: host 'macos') is false or (Find: 'phi').len > 0 return;
+		ptr<u8> shell: (Environment.Find: 'SHELL');
+		if shell is 0 return;
+		new Command ask_;
+		ask_.program is ('' shell);
+		ask_.arguments++ '-l' '-c' 'printf %s "$PATH"';
+		ask_.keep is true;
+		ask_.quiet is true;
+		ask_.limit is 3000;
+		if call ask_.Run throws err return;
+		new Pieces all;
+		call all.Split: (ask_.output.Text) ':';
+		while each one in all.parts
+			call More: one;
+		;;
+	[end]
+
+	# one more folder to look in, if it's there and isn't one already
+	[More: str one;]
+		if one.len is 0 or not (Files.IsFolder: one) or (Strings.Contains: (':' path ':') (':' one ':')) return;
+		if path.len > 0
+			path++ ':';
+		;;
+		path++ one;
+	[end]
+
+	# a program, in those: its path, or ''
+	[Find: str name; : str]
+		if HostStartup.ANY_CASE
+			str found: '';
+			if (Environment.Where: name found) return found;
+			return '';
+		;;
+		new Pieces all;
+		call all.Split: path ':';
+		while each one in all.parts
+			str file: (Paths.Join: one name);
+			if one.len > 0 and (Files.IsFile: file) return file;
+		;;
+	[end: '']
+
+	# phi: PHI_EXE's, the one that was chosen, the one beside this program, or PATH's
+	[FindPhi]
+		ptr<u8> named: (Environment.Find: 'PHI_EXE');
+		if named is not 0
+			if (Take: ('' named)) return;
+		;;
+		if Settings.phi_.len > 0 and (Take: Settings.phi_) return;
+		str own: '';
+		if (Environment.Program: own)
+			str beside: (Paths.Join: (Paths.Folder: own) 'phi');
+			if HostStartup.ANY_CASE
+				beside is (beside '.exe');
+			;;
+			if (Files.IsFile: beside) and (Take: beside) return;
+		;;
+		str found: (Find: 'phi');
+		if found.len > 0
+			bln good: (Take: found);
+		;;
+	[end]
+
+	# this phi from now on, if it is one: it says its version
+	[Take: str file; : bln]
+		new Command ask_;
+		ask_.program is file;
+		ask_.arguments++ '--version';
+		ask_.keep is true;
+		ask_.together is true;
+		ask_.quiet is true;
+		ask_.limit is 10000;
+		if call ask_.Run throws err return false;
+		new Pieces lines;
+		call lines.Lines: (ask_.output.Text);
+		if ask_.code is not 0 or lines.parts.len is 0 return false;
+		if not (Strings.Starts: lines.parts:0 'phi ') return false;
+		version is lines.parts:0;
+		phi_ is file;
+	[end: true]
+
+	# ---------------------------------------------------------------- the output
+
+	[Say: ptr<u8> text: '';]
+		call Add: text (Strings.Length: text);
+	[end]
+
+	# more of it, at its end, without the colours and signs a terminal would take; what's selected in it stays so
+	[Add: ptr<u8> text: 0; int n: 0;]
+		new Buffer plain;
+		int i: 0;
+		while i < n
+			u8 c: text:i;
+			i++;
+			if c is 27
+				if i < n and text:i is '['
+					i++;
+					while i < n and not (text:i >= '@' and text:i <= '~')
+						i++;
+					;;
+					i++;
+				;;
+				continue;
+			;;
+			if c is '\r' or c is 0 or (c < ' ' and c is not '\n' and c is not '\t') continue;
+			call plain.AddByte: c;
+		;;
+		if plain.bytes.len is 0 return;
+		ptr<EdText> t: output.text;
+		if (t.Length) + plain.bytes.len > MOST
+			int half: (t.LineStart: (t.Length) / 2);
+			call t.Select: 0 half;
+			bln gone: (t.DeleteSelection);
+		;;
+		int from: t.anchor;
+		int to: t.caret;
+		call t.ToEnd: false;
+		bln all: (t.Insert: (plain.Text) plain.bytes.len);
+		if from is not to
+			call t.Select: from to;
+		;;
+		call output.Touch;
+		fresh is true;
+	[end]
+
+	[Clear]
+		bln ok: (output.text.Set: '' 0);
+		call output.Touch;
+	[end]
+
+	# ---------------------------------------------------------------- programs
+
+	# the steps begun, in a folder
+	[Begin: ptr<u8> where: '';]
+		folder is ('' where);
+		spoken is false;
+		call Clear;
+		call Next;
+	[end]
+
+	# the next step started, or false: there's none
+	[Next: : bln]
+		going is false;
+		if steps.len is 0 return false;
+		new Step s: steps:0;
+		while int i: 0; i + 1 < steps.len; i++;
+			steps:i is steps:(i + 1);
+		;;
+		steps.len is steps.len - 1;
+		now.program is s.words:0;
+		now.arguments.len is 0;
+		str line: ('> ' (Paths.Name: s.words:0));
+		while int i: 1; i < s.words.len; i++;
+			now.arguments++ s.words:i;
+			line++ ' ' s.words:i;
+		;;
+		now.folder is folder;
+		now.keep is true;
+		now.together is true;
+		now.sends is true;
+		now.settings.len is 0;
+		if not HostStartup.ANY_CASE
+			now.settings++ ('PATH=' path);
+		;;
+		call Say: (line '\n');
+		read is 0;
+		typed is '';
+		begun is (OS.GetTicks) as int;
+		if call now.Start throws err
+			call Say: ('error: can\'t start ' s.words:0 ': is it installed?\n');
+			steps.len is 0;
+			return false;
+		;;
+		going is true;
+	[end: true]
+
+	# what it has written since, and whether it has ended: true if there was anything
+	[Poll: : bln]
+		if not going return false;
+		bln any: false;
+		int rounds: 0;
+		while rounds < 64 and (now.Read: 0)
+			rounds++;
+			any is true;
+		;;
+		if now.output.bytes.len > 0
+			call Add: (now.output.Text) now.output.bytes.len;
+			call now.output.Clear;
+		;;
+		if any or not (now.Wait: 0) return any;
+		while (now.Read: 0)
+		;;
+		if now.output.bytes.len > 0
+			call Add: (now.output.Text) now.output.bytes.len;
+		;;
+		int ms: (OS.GetTicks) as int - begun;
+		bln good: now.code is 0;
+		if good and steps.len > 0
+			return (Next);
+		;;
+		steps.len is 0;
+		going is false;
+		typed is '';
+		int size: (output.text.Length);
+		if size > 0 and (output.text.At: size - 1) is not '\n'
+			call Say: '\n';
+		;;
+		str seconds: ('' ms / 1000 '.' ms / 100 % 10 ' s');
+		if good
+			call Say: ('> done in ' seconds '\n');
+		;;
+		elif now.code >= 128
+			call Say: ('> stopped after ' seconds '\n');
+		;;
+		else
+			call Say: ('> ended with ' now.code ' after ' seconds '\n');
+		;;
+	[end: true]
+
+	[Stop]
+		steps.len is 0;
+		if not going return;
+		call now.Stop;
+		if now.output.bytes.len > 0
+			call Add: (now.output.Text) now.output.bytes.len;
+		;;
+		going is false;
+		typed is '';
+		call Say: '\n> stopped\n';
+	[end]
+
+	# what's been typed for the program, sent with its new line
+	[Enter]
+		if not going return;
+		str line: (typed '\n');
+		typed is '';
+		call Say: line;
+		bln sent: (now.Send: line line.len);
+	[end]
+
+	# ---------------------------------------------------------------- what a file is, and what's done with it
+
+	# the kind of its first class (phi.Name:Kind), or ''
+	[Kind: ref Doc d; : str]
+		ptr<u8> all: (d.text.Contents);
+		new Pieces lines;
+		call lines.Lines: all;
+		while each line in lines.parts
+			if not (Strings.Starts: line 'phi.') continue;
+			int colon: (Strings.Find: line ':' 0);
+			if colon < 0 continue;
+			str kind: (Strings.Trim: (Strings.Part: line colon + 1));
+			int n: 0;
+			while n < kind.len and ((Syntax.IsLetter: kind:n) or (Syntax.IsDigit: kind:n))
+				n++;
+			;;
+			kind is (Strings.Part: kind 0 n);
+			if not (Strings.Same: kind 'Library') return kind;
+		;;
+	[end: '']
+
+	# A file's build, and its run, for a target ('' for this computer). false, with why in the output, when there's none
+	[Make: ref Doc d; str target; bln run: false; : bln]
+		steps.len is 0;
+		str where: (Paths.Folder: d.path);
+		if d.language is Syntax.ASSEMBLY return (Assemble: d where run);
+		if d.language is not Syntax.PHI
+			call Clear;
+			call Say: (d.name ' isn\'t a program: only .phi and .asm files are built\n');
+			return false;
+		;;
+		if phi_.len is 0
+			call Clear;
+			call Say: 'error: phi isn\'t installed, or not where PHI-IDE looks: beside it, and in your PATH. Click the right of the bottom line to say where it is\n';
+			return false;
+		;;
+		str kind: (Kind: d);
+		new Step s;
+		s.words++ phi_;
+		if kind.len is 0
+			# (a library, or a module: there's nothing of it to start)
+			s.words++ 'check' d.name;
+		;;
+		elif (Strings.Same: kind 'Kernel') or (Strings.Same: kind 'Bootloader') or (Strings.Same: kind 'OS')
+			if run
+				s.words++ 'run' d.name;
+			;;
+			else
+				s.words++ 'build' d.name;
+			;;
+		;;
+		else
+			str to: target;
+			if to.len is 0
+				to is host;
+			;;
+			if run and (Runs_: to)
+				s.words++ 'run' d.name '--target' to;
+			;;
+			else
+				s.words++ 'build' d.name '--target' to;
+			;;
+		;;
+		steps++ s;
+		call Begin: where;
+	[end: true]
+
+	# can this computer run a target's programs?
+	[Runs_: str target; : bln]
+		if (Strings.Same: target host) return true;
+		if (Strings.Same: host 'windows64') return true;            # (its own 32-bit ones, and Linux's under WSL)
+		if (Strings.Same: host 'linux64') and (Strings.Same: target 'linux') return true;
+	[end: false]
+
+	# an .asm file made into a boot disk's bytes by phiasm or NASM, and that started in QEMU
+	[Assemble: ref Doc d; str where; bln run: false; : bln]
+		new Step s;
+		str tool: (Find: 'phiasm');
+		if tool.len is 0
+			tool is (Find: 'nasm');
+		;;
+		str made_: (Paths.WithExtension: d.name '.bin');
+		if tool.len > 0
+			s.words++ tool '-f' 'bin' d.name '-o' made_;
+			steps++ s;
+		;;
+		else
+			call Clear;
+			call Say: 'error: an .asm file needs phiasm (PHI Assembler) or nasm in a folder of your PATH\n';
+			return false;
+		;;
+		if run
+			new Step q;
+			str qemu: 'qemu-system-i386';
+			ptr<u8> named: (Environment.Find: 'PHI_QEMU');
+			if named is not 0
+				qemu is ('' named);
+			;;
+			q.words++ qemu '-drive' ('format=raw,file=' made_);
+			steps++ q;
+		;;
+		call Begin: where;
+	[end: true]
+}

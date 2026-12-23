@@ -1,4 +1,4 @@
-phi.Hello:OS16BITVideo
+phi.Hello:Bootloader
 {
 	str hello: 'Hello, World!\r\n';
     str newline: '\r\n';
@@ -6,13 +6,13 @@ phi.Hello:OS16BITVideo
 	log hello newline;
 	log 'Press any key to continue...';
 	
-	call OS16BIT.WaitForKeyPress;
+	call Bootloader.WaitForKeyPress;
 	
-	call OS16BITVideo.EnableVideoMode;
-	call OS16BIT.JumpToSectorTwo;
+	call Bootloader.EnableVideoMode;
+	call Bootloader.JumpToSectorTwo;
 }
 
-phi.Drawing:OS16BITSectorTwo
+phi.Drawing:OS
 {
 
 	int ScreenW: 320;
@@ -51,12 +51,12 @@ phi.Drawing:OS16BITSectorTwo
 	int leftPoints: 0;
 	int rightPoints: 0;
 
-	call OS16BIT.SetupInteruptTimer;
-	call OS16BIT.SetupKeyboardInterupt;
+	call OS.SetupInteruptTimer;
+	call OS.SetupKeyboardInterupt;
 
-	[OS16BIT.TimerEvent]
+	[OS.TimerEvent]
 
-		call OS16BITVideo.DrawRectangle:
+		call OS.DrawRectangle:
 			0	0
 			320	200	
 			Colors.Black
@@ -184,27 +184,27 @@ phi.Drawing:OS16BITSectorTwo
 		
 		if bally < 0
 		
-			call OS16BITVideo.DrawRectangle:
+			call OS.DrawRectangle:
 				ballx	bally
 				10	10	
 				Colors.Red
 			;
 		;;
 		else
-				call OS16BITVideo.DrawRectangle:
+				call OS.DrawRectangle:
 				ballx	bally
 				10	10	
 				Colors.Blue
 			;
 		;;
 		
-		call OS16BITVideo.DrawRectangle:
+		call OS.DrawRectangle:
 			10	lefty
 			10	Bot	
 			Colors.LightGreen
 		;
 		
-		call OS16BITVideo.DrawRectangle:
+		call OS.DrawRectangle:
 			300	righty
 			10	Bot
 			Colors.LightGreen
@@ -214,10 +214,10 @@ phi.Drawing:OS16BITSectorTwo
 	
 	
 	
-	[OS16BIT.KeyboardEvent]
+	[OS.KeyboardEvent]
 
-		call key is OS16BIT.GetKey;
-		call keyW is OS16BIT.IsKeyDown:'w';
+		call key is OS.GetKey;
+		call keyW is OS.IsKeyDown:'w';
 
 	[end]
 	

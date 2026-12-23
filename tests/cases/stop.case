@@ -1,0 +1,19 @@
+file a.phi
+|phi.A:Program
+|{
+|	log 'on and on\n';
+|	while true
+|		call OS.Sleep: 10;
+|	;;
+|}
+open {}
+open {}/a.phi
+key f5
+wait 1500
+press play
+wait run
+print output
+~ > phi run a.phi --target
+= on and on
+=
+= > stopped

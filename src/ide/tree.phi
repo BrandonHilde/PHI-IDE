@@ -1,0 +1,184 @@
+# The files of the folder that's open, each folder in it shown or not, on the left of the window.
+use user.files;
+use user.paths;
+use user.strings;
+use ide.docs;
+use ide.gfx;
+
+struct.Row
+{
+	new str path;
+	new str name;
+	int depth;
+	bln folder;
+	bln shown;                      # a folder whose own files are listed under it
+}
+
+phi.Tree:Library
+{
+	const int MOST: 20000;              # files: a folder with more shows its first ones
+
+	str root: '';
+	new Row rows[];
+	str shown[];                        # the folders that are, whether they're in rows now or not
+	int top: 0;
+	int over: -1;                       # the row under the mouse
+
+	[Open: ptr<u8> path: ''; : bln]
+		str whole: (Paths.Full: path);
+		if not (Files.IsFolder: whole) return false;
+		root is whole;
+		shown.len is 0;
+		top is 0;
+		call Look;
+	[end: true]
+
+	# the files read again
+	[Look]
+		rows.len is 0;
+		if root.len is 0 return;
+		call List: root 0;
+	[end]
+
+	[List: str folder; int depth: 0;]
+		new Listing all;
+		if not (all.Read: folder) return;
+		# (folders first, then files, each in the order of their names, whatever their letters' case)
+		while int round: 0; round < 2; round++;
+			int order[];
+			while int i: 0; i < all.names.len; i++;
+				if all.names:i:0 is '.' continue;
+				if (all.IsFolder: i) is not (round is 0) continue;
+				order++ i;
+				int k: order.len - 1;
+				while k > 0 and (Before: all.names:(order:k) all.names:(order:(k - 1)))
+					int other: order:k;
+					order:k is order:(k - 1);
+					order:(k - 1) is other;
+					k--;
+				;;
+			;;
+			while each i in order
+				if rows.len >= MOST return;
+				new Row r;
+				r.name is all.names:i;
+				r.path is (Paths.Join: folder r.name);
+				r.depth is depth;
+				r.folder is (round is 0);
+				r.shown is r.folder and (IsShown: r.path) >= 0;
+				str inside: r.path;
+				bln go: r.shown;
+				rows++ r;
+				if go call List: inside depth + 1;
+			;;
+		;;
+	[end]
+
+	[Before: str a; str b; : bln]
+		str x: (Strings.Lower: a);
+		str y: (Strings.Lower: b);
+		int i: 0;
+		while x:i is y:i and x:i is not 0
+			i++;
+		;;
+	[end: x:i as u8 < y:i as u8]
+
+	[IsShown: str path; : int]
+		while int i: 0; i < shown.len; i++;
+			if (Strings.Same: shown:i path) return i;
+		;;
+	[end: -1]
+
+	# a folder shown, or not any more
+	[Turn: str path;]
+		int had: (IsShown: path);
+		if had < 0
+			shown++ path;
+		;;
+		else
+			while int i: had; i + 1 < shown.len; i++;
+				shown:i is shown:(i + 1);
+			;;
+			shown.len is shown.len - 1;
+		;;
+		call Look;
+	[end]
+
+	# ---------------------------------------------------------------- shown
+
+	[RowHeight: : int]
+	[end: (Gfx.S: 24)]
+
+	# the row at a height, or -1
+	[At_: int y: 0; int h: 0; int py: 0; : int]
+		if py < y + (RowHeight) or py >= y + h return -1;
+		int i: top + (py - y) / (RowHeight) - 1;
+		if i >= rows.len return -1;
+	[end: i]
+
+	[Scroll: int by: 0; int h: 0;]
+		top++ by;
+		int last: rows.len - (h / (RowHeight) - 1);
+		if top > last
+			top is last;
+		;;
+		if top < 0
+			top is 0;
+		;;
+	[end]
+
+	[Draw: int x: 0; int y: 0; int w: 0; int h: 0;]
+		call Scroll: 0 h;
+		int row: (RowHeight);
+		int icon: (Gfx.S: 16);
+		int pad: (row - Gfx.row:Gfx.UI) / 2;
+		int right: x + w - (Gfx.S: 6);
+		call Gfx.Clip: x y w h;
+		call Gfx.Box: x y w h Gfx.PANEL;
+		str title: 'No folder is open';
+		if root.len > 0
+			title is (Paths.Name: root);
+		;;
+		int e: (Gfx.Text: Gfx.UI x + (Gfx.S: 10) (y + pad) title Gfx.ACCENT right);
+		while int i: top; i < rows.len; i++;
+			int at_: y + (i - top + 1) * row;
+			if at_ >= y + h break;
+			int in_: x + (Gfx.S: 8) + rows:i.depth * (Gfx.S: 14);
+			bln chosen: false;
+			if Docs.current exists
+				chosen is Docs.current.path.len > 0 and (Docs.SamePath: Docs.current.path rows:i.path);
+			;;
+			if chosen
+				call Gfx.Box: x at_ w row Gfx.CHOSEN;
+			;;
+			elif i is over
+				call Gfx.Box: x at_ w row Gfx.HOVER;
+			;;
+			u32 colour: Gfx.PLAIN;
+			if rows:i.folder
+				str arrow: 'right';
+				if rows:i.shown
+					arrow is 'down';
+				;;
+				call Gfx.Icon: arrow in_ at_ + (row - icon) / 2 icon Gfx.DIM;
+				call Gfx.Icon: 'folder' in_ + (Gfx.S: 16) (at_ + (row - icon) / 2) icon Gfx.WARNING;
+			;;
+			else
+				bln built: (Strings.Ends: rows:i.name '.phi') or (Strings.Ends: rows:i.name '.asm');
+				u32 its: Gfx.DIM;
+				if built
+					its is Gfx.GO;
+				;;
+				else
+					colour is Gfx.DIM;
+				;;
+				call Gfx.Icon: 'file' in_ + (Gfx.S: 16) (at_ + (row - icon) / 2) icon its;
+			;;
+			if chosen
+				colour is Gfx.BRIGHT;
+			;;
+			e is (Gfx.Text: Gfx.UI in_ + (Gfx.S: 36) (at_ + pad) rows:i.name colour right);
+		;;
+		call Gfx.Whole;
+	[end]
+}

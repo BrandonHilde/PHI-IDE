@@ -1,0 +1,65 @@
+# a line as far in as the one before, further in after what opens a block, and back out at its end
+file a.phi
+|phi.A:Library
+|{
+|}
+open {}/a.phi
+key down
+key end
+type \n[Go]\nif true\ncall B.C;\n;;\n[end]
+print text
+= phi.A:Library
+= {
+= 	[Go]
+= 		if true
+= 			call B.C;
+= 		;;
+= 	[end]
+= }
+print caret
+= line 7 column 10 top 1
+print tabs
+= [>*a.phi]
+# one step back takes the word that was typed last, and all of them everything
+key ctrl+z
+key ctrl+z
+key ctrl+z
+key ctrl+z
+key ctrl+z
+key ctrl+z
+key ctrl+z
+key ctrl+z
+key ctrl+z
+key ctrl+z
+key ctrl+z
+key ctrl+z
+key ctrl+z
+key ctrl+z
+key ctrl+z
+key ctrl+z
+key ctrl+z
+key ctrl+z
+key ctrl+z
+key ctrl+z
+key ctrl+z
+key ctrl+z
+key ctrl+z
+key ctrl+z
+print text
+= phi.A:Library
+= {
+= }
+# an if in one line opens nothing
+key ctrl+a
+type [Go]\nif x return;\nx
+print text
+= [Go]
+= 	if x return;
+= 	x
+# Home is the first letter, and then the line's start
+key home
+print caret
+= line 3 column 5 top 1
+key home
+print caret
+= line 3 column 1 top 1

@@ -1,0 +1,17 @@
+file a.phi
+|a
+file b.phi
+|b
+open {}/a.phi
+type 1
+open {}/b.phi
+type 2
+key ctrl+q
+print question
+= 2 files have changes that aren't saved [Save all] [Don't save] [Cancel]
+answer 3
+print tabs
+= [*a.phi][>*b.phi]
+key ctrl+q
+answer 1
+= ended

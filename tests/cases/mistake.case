@@ -1,0 +1,29 @@
+# a mistake in another file, gone to from the output
+file main.phi
+|use part;
+|phi.Main:Program
+|{
+|	call Part.Go;
+|	exit 0;
+|}
+file part.phi
+|phi.Part:Library
+|{
+|	[Go]
+|		log nothing_;
+|	[end]
+|}
+size 1000 700
+open {}
+open {}/main.phi
+press build
+wait run
+print output
+~ > phi build main.phi --target
+~ part.phi:4:7: error: unknown name 'nothing_'
+~ > ended with 1
+click 260 510
+print tabs
+= [main.phi][>part.phi]
+print caret
+= line 4 column 13 top 1

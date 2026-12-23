@@ -1,0 +1,2029 @@
+# The window: a bar of buttons across the top, the folder's files on the left, the open file with its tabs, the output
+# under it, and a line at the bottom that says what's wrong where the caret is. Keys, clicks and letters come in here
+# (Key, Typed, Down, Moved, Up, Wheel), from the window or from a script, and Draw shows how it is now.
+use vendor.sdl3;
+use editlib;
+use user.files;
+use user.paths;
+use user.strings;
+use user.utf8;
+use ide.docs;
+use ide.editor;
+use ide.gfx;
+use ide.runs;
+use ide.server;
+use ide.settings;
+use ide.syntax;
+use ide.tree;
+
+# where the caret was, to go back to
+struct.Spot
+{
+	new str path;
+	int pos;
+}
+
+phi.Shell:Library
+{
+	# what has the keys
+	const int EDITOR: 0;
+	const int OUTPUT: 1;
+	const int FINDER: 2;
+
+	# the buttons, from the left; the last three are on the right
+	const int NEW: 0;
+	const int OPEN: 1;
+	const int SAVE: 2;
+	const int TARGET: 3;
+	const int BUILD: 4;
+	const int PLAY: 5;
+	const int BUTTONS: 6;
+
+	# what a drag moves
+	const int NOTHING: 0;
+	const int TEXT: 1;
+	const int OUT_TEXT: 2;
+	const int TREE_EDGE: 3;
+	const int OUT_EDGE: 4;
+	const int TEXT_BAR: 5;
+	const int OUT_BAR: 6;
+
+	# what a dialog's answer, or a question's, is for
+	const int OPEN_FILE: 1;
+	const int OPEN_FOLDER: 2;
+	const int SAVE_AS: 3;
+	const int CHOOSE_PHI: 4;
+
+	# what's done once a file is saved
+	const int NO_MORE: 0;
+	const int THEN_RUN: 1;
+	const int THEN_BUILD: 2;
+	const int THEN_CLOSE: 3;
+	const int THEN_QUIT: 4;
+
+	# questions
+	const int NO_QUESTION: 0;
+	const int CLOSE_CHANGED: 1;
+	const int QUIT_CHANGED: 2;
+	const int SAVE_STALE: 3;
+
+	str targets: '' 'macos' 'linux64' 'linux' 'windows64' 'windows';
+	str target_names: 'This computer' 'macOS' 'Linux, 64-bit' 'Linux, 32-bit' 'Windows, 64-bit' 'Windows, 32-bit';
+
+	bln mac: false;                     # its Cmd key is what Ctrl is elsewhere
+	bln running: true;                  # false once the program's to end
+	bln dirty: true;                    # it isn't drawn as it is now
+	bln quiet: false;                   # a script's running it: no dialog is opened, nor another program's window
+
+	int tree_w: 200;                    # layout units
+	int out_h: 220;
+	Pane top_;                          # the bar, and the parts under it, in pixels
+	Pane tree;
+	Pane tabs;
+	Pane find;
+	Pane edit;
+	Pane out_tabs;
+	Pane out_;
+	Pane status;
+	Pane buttons[6];
+	int over: -1;                       # the button under the mouse
+	int over_tab: -1;
+
+	int focus: 0;
+	int drag: 0;
+	bln menu: false;                    # the targets' list is open
+	int over_target: -1;
+	int target: 0;
+	str note: '';                       # what the bottom line says when nothing's wrong at the caret
+	int mouse_x: 0;
+	int mouse_y: 0;
+	int pressed_x: 0;
+	int pressed_y: 0;
+
+	bln finding: false;                 # the bar for what's looked for, or a line's number, is open
+	bln going_to: false;                # (it's a line's number)
+	ptr<EdText> sought: 0;
+
+	bln choosing: false;                # the list of what could be written next is open
+	int choose_from: 0;                 # where the word it completes begins
+	int fits[];                         # the choices that go on from what's written
+	int picked: 0;
+	int choose_top: 0;
+
+	int question: 0;
+	ref Doc about;
+	str asks: '';
+	str answers[];
+	int over_answer: -1;
+	int then: 0;                        # what's done once it's saved
+	bln saving_all: false;
+
+	new Spot back[];                    # where F12 was pressed
+
+	int dialog: 0;                      # which one is open
+	u8 chosen[4096];                    # and what it gave
+	volatile int chosen_: 0;            # 1: a path, 2: nothing
+
+	ptr<SDL_Cursor> arrow: 0;
+	ptr<SDL_Cursor> beam: 0;
+	ptr<SDL_Cursor> sideways: 0;
+	ptr<SDL_Cursor> updown: 0;
+	ptr<SDL_Cursor> shown_cursor: 0;
+
+	[Start]
+		mac is (Strings.Same: (SDL.GetPlatform) 'macOS');
+		sought is (Ed.NewLine: 400);
+		arrow is (SDL.CreateSystemCursor: SDL.SYSTEM_CURSOR_DEFAULT);
+		beam is (SDL.CreateSystemCursor: SDL.SYSTEM_CURSOR_TEXT);
+		sideways is (SDL.CreateSystemCursor: SDL.SYSTEM_CURSOR_EW_RESIZE);
+		updown is (SDL.CreateSystemCursor: SDL.SYSTEM_CURSOR_NS_RESIZE);
+		while int i: 0; i < targets.len; i++;
+			if (Strings.Same: targets:i Settings.target)
+				target is i;
+			;;
+		;;
+		tree_w is Settings.tree;
+		out_h is Settings.output;
+		edit.numbers is true;
+		call Place;
+	[end]
+
+	# ---------------------------------------------------------------- where everything is
+
+	[Put: Pane p; int x: 0; int y: 0; int w: 0; int h: 0;]
+		p.x is x;
+		p.y is y;
+		p.w is w;
+		p.h is h;
+		if p.w < 0
+			p.w is 0;
+		;;
+		if p.h < 0
+			p.h is 0;
+		;;
+	[end]
+
+	[Place]
+		int w: Gfx.width;
+		int h: Gfx.height;
+		int bar: (Gfx.S: 48);
+		int foot: (Gfx.S: 26);
+		int head: (Gfx.S: 32);
+		int left: (Gfx.S: tree_w);
+		if left > w / 2
+			left is w / 2;
+		;;
+		int below_: (Gfx.S: out_h);
+		if below_ > (h - bar - foot) * 3 / 4
+			below_ is (h - bar - foot) * 3 / 4;
+		;;
+		call Put: top_ 0 0 w bar;
+		call Put: status 0 h - foot w foot;
+		call Put: tree 0 bar left (h - bar - foot);
+		int x: left + (Gfx.S: 1);
+		call Put: tabs x bar w - x head;
+		int y: bar + head;
+		int found: 0;
+		if finding
+			found is (Gfx.S: 36);
+		;;
+		call Put: find x y w - x found;
+		int out_y: h - foot - below_;
+		call Put: edit x y + found w - x (out_y - y - found);
+		call Put: out_tabs x out_y w - x (Gfx.S: 26);
+		call Put: out_ x (out_y + (Gfx.S: 26)) w - x (below_ - (Gfx.S: 26));
+
+		int size: (Gfx.S: 32);
+		int up: (bar - size) / 2;
+		int at_: (Gfx.S: 56);
+		while int i: NEW; i <= SAVE; i++;
+			call Put: buttons:i at_ up size size;
+			at_ is at_ + size + (Gfx.S: 4);
+		;;
+		at_ is w - (Gfx.S: 12) - size;
+		call Put: buttons:PLAY at_ up size size;
+		at_ is at_ - size - (Gfx.S: 4);
+		call Put: buttons:BUILD at_ up size size;
+		int wide: (Gfx.S: 150);
+		call Put: buttons:TARGET (at_ - wide - (Gfx.S: 8)) up wide size;
+		dirty is true;
+	[end]
+
+	# a tab's place among the others; its width is its name's
+	[TabAt: int which: 0; Pane p;]
+		int x: tabs.x;
+		while int i: 0; i <= which and i < Docs.open.len; i++;
+			int w: (Gfx.Width: Gfx.UI Docs.open:i.name) + (Gfx.S: 44);
+			if i is which
+				call Put: p x tabs.y w tabs.h;
+				return;
+			;;
+			x is x + w;
+		;;
+	[end]
+
+	# which tab is at x, and whether it's on its cross; -1 for none
+	[TabUnder: int px: 0; int py: 0; ptr<bln> cross: 0; : int]
+		cross:0 is false;
+		if not (tabs.Has: px py) return -1;
+		Pane p;
+		while int i: 0; i < Docs.open.len; i++;
+			call TabAt: i p;
+			if (p.Has: px py)
+				cross:0 is px >= p.x + p.w - (Gfx.S: 24);
+				return i;
+			;;
+		;;
+	[end: -1]
+
+	[MenuAt: int which: 0; Pane p;]
+		int h: (Gfx.S: 28);
+		call Put: p buttons:TARGET.x (buttons:TARGET.y + buttons:TARGET.h + (Gfx.S: 2) + which * h) buttons:TARGET.w h;
+	[end]
+
+	[AnswerAt: int which: 0; Pane p;]
+		int w: (Gfx.S: 120);
+		int gap: (Gfx.S: 10);
+		int all: answers.len * (w + gap) - gap;
+		call Put: p ((Gfx.width - all) / 2 + which * (w + gap)) (Gfx.height / 2 + (Gfx.S: 12)) w (Gfx.S: 32);
+	[end]
+
+	# ---------------------------------------------------------------- drawn
+
+	[Draw]
+		dirty is false;
+		call Gfx.Box: 0 0 Gfx.width Gfx.height Gfx.LINE;
+		call Tree.Draw: tree.x tree.y tree.w tree.h;
+		call DrawTop;
+		call DrawTabs;
+		if finding
+			Editor.needle is '';
+			if not going_to
+				Editor.needle is ('' (sought.Contents));
+			;;
+			call DrawFind;
+		;;
+		else
+			Editor.needle is '';
+		;;
+		if Docs.current exists
+			call Editor.Draw: edit Docs.current focus is EDITOR and question is NO_QUESTION;
+		;;
+		else
+			call DrawNothing;
+		;;
+		call DrawOutput;
+		call DrawStatus;
+		if choosing call DrawChoices;
+		if menu call DrawMenu;
+		if question is not NO_QUESTION call DrawQuestion;
+	[end]
+
+	[DrawTop]
+		call Gfx.Box: top_.x top_.y top_.w top_.h Gfx.BAR;
+		call Gfx.Logo: (Gfx.S: 10) (Gfx.S: 8) (Gfx.S: 32);
+		str icons: 'new' 'open' 'save' '' 'build' 'play';
+		while int i: 0; i < BUTTONS; i++;
+			Pane b: buttons:i;
+			if i is over
+				call Gfx.Box: b.x b.y b.w b.h Gfx.HOVER;
+			;;
+			if i is TARGET
+				call Gfx.Frame: b.x b.y b.w b.h Gfx.LINE;
+				int e: (Gfx.Text: Gfx.UI b.x + (Gfx.S: 10) (b.y + (b.h - Gfx.row:Gfx.UI) / 2) target_names:target Gfx.PLAIN b.x + b.w - (Gfx.S: 24));
+				call Gfx.Icon: 'down' b.x + b.w - (Gfx.S: 22) (b.y + (b.h - (Gfx.S: 16)) / 2) (Gfx.S: 16) Gfx.DIM;
+				continue;
+			;;
+			str icon: icons:i;
+			u32 colour: Gfx.PLAIN;
+			if i is PLAY
+				colour is Gfx.GO;
+				if Runs.going
+					icon is 'stop';
+					colour is Gfx.HALT;
+				;;
+			;;
+			if i is SAVE
+				colour is Gfx.DIM;
+				if Docs.current exists
+					if (Docs.current.Modified)
+						colour is Gfx.BRIGHT;
+					;;
+				;;
+			;;
+			int size: (Gfx.S: 18);
+			call Gfx.Icon: icon b.x + (b.w - size) / 2 (b.y + (b.h - size) / 2) size colour;
+		;;
+	[end]
+
+	[DrawTabs]
+		call Gfx.Clip: tabs.x tabs.y tabs.w tabs.h;
+		call Gfx.Box: tabs.x tabs.y tabs.w tabs.h Gfx.PANEL;
+		Pane p;
+		int up: (tabs.h - Gfx.row:Gfx.UI) / 2;
+		while int i: 0; i < Docs.open.len; i++;
+			call TabAt: i p;
+			ref Doc d: Docs.open:i;
+			u32 colour: Gfx.DIM;
+			if d is Docs.current
+				call Gfx.Box: p.x p.y p.w p.h Gfx.BACK;
+				call Gfx.Box: p.x p.y p.w (Gfx.S: 2) Gfx.ACCENT;
+				colour is Gfx.BRIGHT;
+			;;
+			elif i is over_tab
+				call Gfx.Box: p.x p.y p.w p.h Gfx.HOVER;
+			;;
+			int wrong: 0;
+			while each r in d.remarks
+				if r.severity is 1
+					wrong++;
+				;;
+			;;
+			if wrong > 0
+				colour is Gfx.WRONG;
+			;;
+			int e: (Gfx.Text: Gfx.UI p.x + (Gfx.S: 14) (p.y + up) d.name colour 0);
+			int size: (Gfx.S: 14);
+			int cross_x: p.x + p.w - (Gfx.S: 22);
+			if (d.Modified) and i is not over_tab
+				call Gfx.Box: cross_x + (Gfx.S: 4) (p.y + p.h / 2 - (Gfx.S: 3)) (Gfx.S: 6) (Gfx.S: 6) Gfx.ACCENT;
+			;;
+			elif d is Docs.current or i is over_tab
+				call Gfx.Icon: 'close' cross_x p.y + (p.h - size) / 2 size Gfx.DIM;
+			;;
+		;;
+		call Gfx.Whole;
+	[end]
+
+	[DrawFind]
+		call Gfx.Box: find.x find.y find.w find.h Gfx.PANEL;
+		int up: find.y + (find.h - Gfx.row:Gfx.UI) / 2;
+		str label: 'Find';
+		if going_to
+			label is 'Line';
+		;;
+		int x: (Gfx.Text: Gfx.UI find.x + (Gfx.S: 14) up label Gfx.DIM 0) + (Gfx.S: 10);
+		int w: (Gfx.S: 320);
+		int y: find.y + (Gfx.S: 5);
+		int h: find.h - (Gfx.S: 10);
+		call Gfx.Box: x y w h Gfx.BACK;
+		call Gfx.Frame: x y w h Gfx.LINE;
+		int text_x: x + (Gfx.S: 8);
+		int text_y: y + (h - Gfx.row:Gfx.CODE) / 2;
+		call Gfx.Clip: x y w h;
+		str said: ('' (sought.Contents));
+		if (sought.HasSelection) and focus is FINDER
+			int a: (sought.Column: (sought.SelectionStart));
+			int b: (sought.Column: (sought.SelectionEnd));
+			call Gfx.Box: text_x + a * Gfx.cell text_y (b - a) * Gfx.cell Gfx.row:Gfx.CODE Gfx.MARKED;
+		;;
+		int e: (Gfx.Text: Gfx.CODE text_x text_y said Gfx.BRIGHT 0);
+		if focus is FINDER and Editor.caret_on
+			call Gfx.Box: text_x + (sought.Column: sought.caret) * Gfx.cell text_y (Gfx.S: 2) Gfx.row:Gfx.CODE Gfx.BRIGHT;
+		;;
+		call Gfx.Whole;
+		if not going_to and said.len > 0
+			int at_: 0;
+			int all: (Count: addr at_);
+			str how: 'none';
+			if all > 0
+				how is ('' at_ ' of ' all);
+				if at_ is 0
+					how is ('' all);
+				;;
+			;;
+			e is (Gfx.Text: Gfx.UI x + w + (Gfx.S: 12) up how Gfx.DIM 0);
+		;;
+	[end]
+
+	# how often what's looked for is there, and which of them is selected
+	[Count: ptr<int> which: 0; : int]
+		if Docs.current is empty return 0;
+		ptr<EdText> t: Docs.current.text;
+		ptr<u8> said: (sought.Contents);
+		int n: (sought.Length);
+		int all: 0;
+		int pos: (t.Find: said n 0 true);
+		while pos >= 0 and all < 100000
+			all++;
+			if pos is (t.SelectionStart) and (t.Selected) is n
+				which:0 is all;
+			;;
+			pos is (t.Find: said n pos + n true);
+		;;
+	[end: all]
+
+	[DrawNothing]
+		call Gfx.Box: edit.x edit.y edit.w edit.h Gfx.BACK;
+		str key: 'Ctrl+';
+		if mac
+			key is 'Cmd+';
+		;;
+		str lines[];
+		lines++ ('Open a folder            ' key 'Shift+O') ('Open a file                  ' key 'O') ('New file                      ' key 'N');
+		int y: edit.y + edit.h / 2 - (Gfx.S: 40);
+		while each line in lines
+			int w: (Gfx.Width: Gfx.UI line);
+			int e: (Gfx.Text: Gfx.UI edit.x + (edit.w - (Gfx.S: 200)) / 2 y line Gfx.DIM 0);
+			y is y + (Gfx.S: 26);
+		;;
+	[end]
+
+	[DrawOutput]
+		call Gfx.Box: out_tabs.x out_tabs.y out_tabs.w out_tabs.h Gfx.PANEL;
+		int e: (Gfx.Text: Gfx.UI out_tabs.x + (Gfx.S: 14) (out_tabs.y + (out_tabs.h - Gfx.row:Gfx.UI) / 2) 'Output' Gfx.DIM 0);
+		if Runs.going
+			e is (Gfx.Text: Gfx.UI e + (Gfx.S: 14) (out_tabs.y + (out_tabs.h - Gfx.row:Gfx.UI) / 2) 'running' Gfx.GO 0);
+		;;
+		call Editor.Draw: out_ Runs.output focus is OUTPUT;
+		if not Runs.going return;
+		# what's typed for the program goes on from the last thing it wrote
+		ref Doc d: Runs.output;
+		int last: (d.Lines) - 1;
+		int row: Gfx.row:Gfx.CODE;
+		int y: out_.y + (last - d.top) * row;
+		if y < out_.y or y >= out_.y + out_.h return;
+		int x: (Editor.TextX: out_ d) + ((Editor.ColumnOf: d (d.text.Length)) - d.left) * Gfx.cell;
+		call Gfx.Clip: out_.x out_.y out_.w out_.h;
+		e is (Gfx.Text: Gfx.CODE x y Runs.typed Gfx.ACCENT 0);
+		if focus is OUTPUT and Editor.caret_on
+			call Gfx.Box: x + (Strings.Characters: Runs.typed) * Gfx.cell y (Gfx.S: 2) row Gfx.BRIGHT;
+		;;
+		call Gfx.Whole;
+	[end]
+
+	[DrawStatus]
+		call Gfx.Box: status.x status.y status.w status.h Gfx.BAR;
+		int y: status.y + (status.h - Gfx.row:Gfx.UI) / 2;
+		int right: status.w - (Gfx.S: 12);
+		str end_: (Status);
+		int w: (Gfx.Width: Gfx.UI end_);
+		int e: (Gfx.Text: Gfx.UI right - w y end_ Gfx.DIM 0);
+		u32 colour: Gfx.DIM;
+		str said: (Message: addr colour);
+		e is (Gfx.Text: Gfx.UI (Gfx.S: 12) y said colour right - w - (Gfx.S: 24));
+	[end]
+
+	# the right of the bottom line: where the caret is, and which phi there is
+	[Status: : str]
+		str said: '';
+		if Docs.current exists
+			ref Doc d: Docs.current;
+			said is ('line ' (d.LineOf: d.text.caret) + 1 ', column ' (Editor.ColumnOf: d d.text.caret) + 1 '     ');
+		;;
+		if Runs.version.len > 0
+			said++ Runs.version;
+		;;
+		else
+			said++ 'phi isn\'t found: click to choose it';
+		;;
+	[end: said]
+
+	# and its left: what's wrong on the caret's line, or in the file, or the last note
+	[Message: ptr<u32> colour: 0; : str]
+		if Docs.current exists
+			ref Doc d: Docs.current;
+			int line: (d.LineOf: d.text.caret);
+			int errors: 0;
+			int warnings: 0;
+			while each r in d.remarks
+				if line >= r.line and line <= r.line2
+					colour:0 is Gfx.WRONG;
+					if r.severity > 1
+						colour:0 is Gfx.WARNING;
+					;;
+					return r.message;
+				;;
+				if r.severity is 1
+					errors++;
+				;;
+				else
+					warnings++;
+				;;
+			;;
+			if note.len is 0 and errors + warnings > 0
+				str said: '';
+				if errors > 0
+					said is ('' errors ' error');
+					if errors > 1
+						said++ 's';
+					;;
+				;;
+				if warnings > 0
+					if errors > 0
+						said++ ', ';
+					;;
+					said++ warnings ' warning';
+					if warnings > 1
+						said++ 's';
+					;;
+				;;
+				said++ ' (F8 goes to the next)';
+				return said;
+			;;
+		;;
+	[end: note]
+
+	[DrawMenu]
+		Pane p;
+		while int i: 0; i < targets.len; i++;
+			call MenuAt: i p;
+			u32 colour: Gfx.PANEL;
+			if i is over_target
+				colour is Gfx.HOVER;
+			;;
+			call Gfx.Box: p.x p.y p.w p.h colour;
+			colour is Gfx.PLAIN;
+			if i is target
+				colour is Gfx.ACCENT;
+			;;
+			int e: (Gfx.Text: Gfx.UI p.x + (Gfx.S: 10) (p.y + (p.h - Gfx.row:Gfx.UI) / 2) target_names:i colour 0);
+		;;
+		Pane first;
+		call MenuAt: 0 first;
+		call Gfx.Frame: first.x first.y first.w first.h * targets.len Gfx.LINE;
+	[end]
+
+	[DrawQuestion]
+		call Gfx.Box: 0 0 Gfx.width Gfx.height 0x90000000;
+		int w: (Gfx.S: 460);
+		int h: (Gfx.S: 130);
+		int x: (Gfx.width - w) / 2;
+		int y: (Gfx.height - h) / 2;
+		call Gfx.Box: x y w h Gfx.PANEL;
+		call Gfx.Frame: x y w h Gfx.LINE;
+		int long_: (Gfx.Width: Gfx.UI asks);
+		int text_x: (Gfx.width - long_) / 2;
+		if text_x < x + (Gfx.S: 12)
+			text_x is x + (Gfx.S: 12);
+		;;
+		int e: (Gfx.Text: Gfx.UI text_x y + (Gfx.S: 30) asks Gfx.BRIGHT x + w - (Gfx.S: 12));
+		Pane p;
+		while int i: 0; i < answers.len; i++;
+			call AnswerAt: i p;
+			u32 colour: Gfx.LINE;
+			if i is over_answer
+				colour is Gfx.CHOSEN;
+			;;
+			call Gfx.Box: p.x p.y p.w p.h colour;
+			if i is 0
+				call Gfx.Frame: p.x p.y p.w p.h Gfx.ACCENT;
+			;;
+			int wide: (Gfx.Width: Gfx.UI answers:i);
+			e is (Gfx.Text: Gfx.UI p.x + (p.w - wide) / 2 (p.y + (p.h - Gfx.row:Gfx.UI) / 2) answers:i Gfx.BRIGHT 0);
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- what could be written next
+
+	const int SHOWN: 10;
+
+	[ChoicesAt: Pane p;]
+		ref Doc d: Docs.current;
+		int row: Gfx.row:Gfx.CODE + (Gfx.S: 2);
+		int n: fits.len;
+		if n > SHOWN
+			n is SHOWN;
+		;;
+		int line: (d.LineOf: choose_from);
+		int x: (Editor.TextX: edit d) + ((Editor.ColumnOf: d choose_from) - d.left) * Gfx.cell - (Gfx.S: 8);
+		int y: edit.y + (line - d.top + 1) * Gfx.row:Gfx.CODE + (Gfx.S: 2);
+		int w: (Gfx.S: 420);
+		if x + w > Gfx.width
+			x is Gfx.width - w;
+		;;
+		if y + n * row > status.y
+			y is edit.y + (line - d.top) * Gfx.row:Gfx.CODE - n * row - (Gfx.S: 2);
+		;;
+		call Put: p x y w n * row;
+	[end]
+
+	[DrawChoices]
+		if fits.len is 0 return;
+		Pane p;
+		call ChoicesAt: p;
+		int row: Gfx.row:Gfx.CODE + (Gfx.S: 2);
+		call Gfx.Box: p.x p.y p.w p.h Gfx.PANEL;
+		while int i: 0; i < SHOWN and choose_top + i < fits.len; i++;
+			int which: fits:(choose_top + i);
+			int y: p.y + i * row;
+			if choose_top + i is picked
+				call Gfx.Box: p.x y p.w row Gfx.CHOSEN;
+			;;
+			int e: (Gfx.Text: Gfx.CODE p.x + (Gfx.S: 8) y + (Gfx.S: 1) Server.choices:which.label Gfx.BRIGHT p.x + p.w - (Gfx.S: 8));
+			e is (Gfx.Text: Gfx.UI e + (Gfx.S: 14) (y + (row - Gfx.row:Gfx.UI) / 2) Server.choices:which.detail Gfx.DIM p.x + p.w - (Gfx.S: 8));
+		;;
+		call Gfx.Frame: p.x p.y p.w p.h Gfx.LINE;
+	[end]
+
+	# where the word that ends at the caret begins
+	[WordStart: ref Doc d; : int]
+		int pos: d.text.caret;
+		while pos > 0 and (Ed.IsWord: (d.text.At: pos - 1))
+			pos--;
+		;;
+	[end: pos]
+
+	[AskChoices]
+		if Docs.current is empty return;
+		choosing is false;
+		choose_from is (WordStart: Docs.current);
+		bln asked: (Server.Ask: Docs.current Server.CHOICES);
+	[end]
+
+	# the choices that begin as what's written does, the list closed when there are none
+	[Narrow]
+		ref Doc d: Docs.current;
+		choosing is false;
+		fits.len is 0;
+		picked is 0;
+		choose_top is 0;
+		dirty is true;
+		if d is empty return;
+		if (WordStart: d) is not choose_from return;
+		int n: d.text.caret - choose_from;
+		ptr<u8> word: (d.text.Contents) + choose_from;
+		while int i: 0; i < Server.choices.len; i++;
+			if Server.choices:i.label.len >= n and (Ed.Same: Server.choices:i.label word n true)
+				fits++ i;
+			;;
+		;;
+		if fits.len is 0 return;
+		if fits.len is 1 and Server.choices:(fits:0).label.len is n return;
+		choosing is true;
+	[end]
+
+	[Choose]
+		ref Doc d: Docs.current;
+		choosing is false;
+		str label: Server.choices:(fits:picked).label;
+		call d.text.Select: choose_from d.text.caret;
+		bln all: (d.text.Insert: label label.len);
+		call Edited: d;
+	[end]
+
+	# ---------------------------------------------------------------- what's done to files
+
+	[Show: ref Doc d;]
+		if d is empty return;
+		Docs.current is d;
+		focus is EDITOR;
+		choosing is false;
+		note is '';
+		dirty is true;
+		call Title;
+	[end]
+
+	[Title]
+		str title: 'PHI-IDE';
+		if Docs.current exists
+			title is (Docs.current.name ' - PHI-IDE');
+		;;
+		bln ok: (SDL.SetWindowTitle: Gfx.window title);
+	[end]
+
+	[NewFile]
+		ref Doc d: (Docs.New);
+		call Show: d;
+	[end]
+
+	[OpenPath: ptr<u8> path: ''; : bln]
+		dirty is true;
+		if (Files.IsFolder: path) return (OpenFolder: path);
+		ref Doc d: (Docs.Open_: path);
+		if d is empty
+			note is Docs.error;
+			return false;
+		;;
+		call Show: d;
+	[end: true]
+
+	[OpenFolder: ptr<u8> path: ''; : bln]
+		dirty is true;
+		if not (Tree.Open: path)
+			note is ('can\'t open ' path);
+			return false;
+		;;
+		# (phi lsp is told of a folder as it starts)
+		call Server.Stop;
+		Server.starts is 0;
+		call Server.Start: Tree.root;
+	[end: true]
+
+	# A file saved, and then what more there is to do; one that has no name is given one first, and one that somebody else has
+	# changed since is asked about
+	[Save: ref Doc d; int more: 0; bln over_it: false;]
+		then is more;
+		about is d;
+		dirty is true;
+		if d is empty return;
+		if d.path.len is 0
+			call Dialog: SAVE_AS;
+			return;
+		;;
+		if not over_it and (Docs.Stale: d)
+			answers.len is 0;
+			answers++ 'Save anyway' 'Read it again' 'Cancel';
+			asks is (d.name ' has been changed by another program since it was opened');
+			question is SAVE_STALE;
+			return;
+		;;
+		if not (Docs.Save: d)
+			note is Docs.error;
+			then is NO_MORE;
+			return;
+		;;
+		note is ('saved ' d.name);
+		call Tree.Look;
+		call More: d;
+	[end]
+
+	# what was to come after a save
+	[More: ref Doc d;]
+		int more: then;
+		then is NO_MORE;
+		if more is THEN_RUN or more is THEN_BUILD
+			call Go: d more is THEN_RUN;
+		;;
+		if more is THEN_CLOSE
+			call CloseNow: d;
+		;;
+		if more is THEN_QUIT
+			call Quit: true;
+		;;
+	[end]
+
+	[Close: ref Doc d;]
+		if d is empty return;
+		if not (d.Modified)
+			call CloseNow: d;
+			return;
+		;;
+		about is d;
+		answers.len is 0;
+		answers++ 'Save' 'Don\'t save' 'Cancel';
+		asks is (d.name ' has changes that aren\'t saved');
+		question is CLOSE_CHANGED;
+		dirty is true;
+	[end]
+
+	[CloseNow: ref Doc d;]
+		call Server.Forget: d;
+		call Docs.Close: d;
+		choosing is false;
+		dirty is true;
+		call Title;
+	[end]
+
+	# the program's end, when every file's saved, or needn't be; saving: each that isn't is, one at a time
+	[Quit: bln saving: false;]
+		int changed: 0;
+		ref Doc first;
+		while each d in Docs.open
+			if (d.Modified)
+				changed++;
+				if first is empty
+					first is d;
+				;;
+			;;
+		;;
+		if changed is 0
+			running is false;
+			return;
+		;;
+		if saving
+			call Show: first;
+			call Save: first THEN_QUIT false;
+			return;
+		;;
+		answers.len is 0;
+		answers++ 'Save all' 'Don\'t save' 'Cancel';
+		asks is (first.name ' has changes that aren\'t saved');
+		if changed > 1
+			asks is ('' changed ' files have changes that aren\'t saved');
+		;;
+		question is QUIT_CHANGED;
+		dirty is true;
+	[end]
+
+	[Answer: int which: 0;]
+		int asked: question;
+		question is NO_QUESTION;
+		over_answer is -1;
+		dirty is true;
+		if which is 2
+			then is NO_MORE;
+			return;
+		;;
+		if asked is CLOSE_CHANGED
+			if which is 0 call Save: about THEN_CLOSE false;
+			if which is 1 call CloseNow: about;
+			return;
+		;;
+		if asked is QUIT_CHANGED
+			if which is 0 call Quit: true;
+			if which is 1
+				running is false;
+			;;
+			return;
+		;;
+		if asked is SAVE_STALE
+			if which is 0
+				call Save: about then true;
+				return;
+			;;
+			then is NO_MORE;
+			if not (Docs.Load: about)
+				note is Docs.error;
+			;;
+		;;
+	[end]
+
+	# files that other programs have changed read again, when the window's come back to
+	[Return]
+		dirty is true;
+		call Tree.Look;
+		while each d in Docs.open
+			if (d.Modified) or not (Docs.Stale: d) continue;
+			if (Docs.Load: d)
+				note is (d.name ' was changed by another program, and is read again');
+			;;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- dialogs
+
+	[Dialog: int which: 0;]
+		if dialog is not 0 return;
+		dialog is which;
+		chosen_ is 0;
+		if quiet return;                    # (a script says what's chosen)
+		ptr<u8> where: 0;
+		if Tree.root.len > 0
+			where is Tree.root;
+		;;
+		if which is OPEN_FILE or which is CHOOSE_PHI
+			call SDL.ShowOpenFileDialog: addr foreign Chosen 0 Gfx.window 0 0 where false;
+		;;
+		if which is OPEN_FOLDER
+			call SDL.ShowOpenFolderDialog: addr foreign Chosen 0 Gfx.window where false;
+		;;
+		if which is SAVE_AS
+			str start: about.name;
+			if Tree.root.len > 0
+				start is (Paths.Join: Tree.root about.name);
+			;;
+			call SDL.ShowSaveFileDialog: addr foreign Chosen 0 Gfx.window 0 0 start;
+		;;
+	[end]
+
+	# SDL calls this when a dialog closes, perhaps on a thread of its own: it's looked at in Tick
+	[Chosen: ptr<u8> data: 0; ptr<ptr<u8>> files: 0; int filter: 0;]
+		int answer: 2;
+		if files is not 0
+			ptr<u8> file: files:0;
+			if file is not 0
+				int i: 0;
+				while file:i is not 0 and i < 4095
+					chosen:i is file:i;
+					i++;
+				;;
+				chosen:i is 0;
+				answer is 1;
+			;;
+		;;
+		chosen_ is answer;
+		SDL_Event wake;
+		wake.type is SDL.EVENT_USER;
+		bln ok: (SDL.PushEvent: addr wake);
+	[end]
+
+	[Picked]
+		int which: dialog;
+		int answer: chosen_;
+		dialog is 0;
+		chosen_ is 0;
+		dirty is true;
+		if answer is 2
+			then is NO_MORE;
+			return;
+		;;
+		str path: ('' addr chosen:0);
+		if which is CHOOSE_PHI
+			if not (Runs.Take: path)
+				note is (path ' isn\'t phi: it doesn\'t say its version');
+				return;
+			;;
+			Settings.phi_ is path;
+			note is '';
+			call Server.Stop;
+			Server.starts is 0;
+			call Server.Start: Tree.root;
+			return;
+		;;
+		if which is SAVE_AS
+			if about is empty return;
+			if (Paths.Extension: path).len is 0
+				path++ '.phi';
+			;;
+			call Server.Forget: about;
+			call Docs.Named: about path;
+			call Title;
+			call Save: about then true;
+			return;
+		;;
+		bln good: (OpenPath: path);
+	[end]
+
+	# ---------------------------------------------------------------- built and run
+
+	# every file saved first, so that what's run is what's seen
+	[Start_: bln run: false;]
+		ref Doc d: Docs.current;
+		if Runs.going
+			call Runs.Stop;
+			dirty is true;
+			if run return;
+		;;
+		if d is empty return;
+		while each other in Docs.open
+			if other is not d and (other.Modified) and other.path.len > 0
+				if not (Docs.Save: other)
+					note is Docs.error;
+				;;
+			;;
+		;;
+		int more: THEN_BUILD;
+		if run
+			more is THEN_RUN;
+		;;
+		if (d.Modified) or d.path.len is 0
+			call Save: d more false;
+			return;
+		;;
+		call Go: d run;
+	[end]
+
+	[Go: ref Doc d; bln run: false;]
+		bln begun: (Runs.Make: d targets:target run);
+		note is '';
+		if begun and run
+			focus is OUTPUT;                # (what's typed now is for the program)
+		;;
+		dirty is true;
+	[end]
+
+	# ---------------------------------------------------------------- found, gone to, laid out
+
+	[OpenFinder: bln line: false;]
+		if Docs.current is empty return;
+		finding is true;
+		going_to is line;
+		focus is FINDER;
+		ptr<EdText> t: Docs.current.text;
+		if line
+			bln set: (sought.Set: '' 0);
+		;;
+		elif (t.HasSelection) and (t.Selected) < 200 and (t.LineEnd: (t.SelectionStart)) >= (t.SelectionEnd)
+			u8 word[256];
+			int n: (t.CopySelection: addr word 256);
+			bln set: (sought.Set: addr word n);
+		;;
+		call sought.SelectAll;
+		call Place;
+	[end]
+
+	[CloseFinder]
+		if not finding return;
+		finding is false;
+		focus is EDITOR;
+		call Place;
+	[end]
+
+	# the next one after the caret, or before it, round the end
+	[FindNext: bln back_: false;]
+		if Docs.current is empty return;
+		ref Doc d: Docs.current;
+		ptr<EdText> t: d.text;
+		ptr<u8> said: (sought.Contents);
+		int n: (sought.Length);
+		dirty is true;
+		if n is 0 return;
+		int pos: -1;
+		if back_
+			pos is (t.FindBack: said n (t.SelectionStart) true);
+			if pos < 0
+				pos is (t.FindBack: said n (t.Length) true);
+			;;
+		;;
+		else
+			pos is (t.Find: said n (t.SelectionEnd) true);
+			if pos < 0
+				pos is (t.Find: said n 0 true);
+			;;
+		;;
+		if pos < 0 return;
+		call t.Select: pos pos + n;
+		call Editor.Reveal: edit d;
+	[end]
+
+	# to a line and a letter in it, from 0
+	[GoTo: ref Doc d; int line: 0; int units: 0;]
+		if d is empty return;
+		call Show: d;
+		call d.text.MoveTo: (d.Place: line units) false;
+		call Editor.Reveal: edit d;
+	[end]
+
+	[Remember]
+		ref Doc d: Docs.current;
+		if d is empty return;
+		if d.path.len is 0 return;
+		new Spot s;
+		s.path is d.path;
+		s.pos is d.text.caret;
+		back++ s;
+	[end]
+
+	[Back]
+		if back.len is 0 return;
+		new Spot s: back:(back.len - 1);
+		back.len is back.len - 1;
+		if not (OpenPath: s.path) return;
+		call Docs.current.text.MoveTo: s.pos false;
+		call Editor.Reveal: edit Docs.current;
+	[end]
+
+	# the next thing that's wrong in the file after the caret
+	[NextRemark]
+		ref Doc d: Docs.current;
+		if d is empty return;
+		if d.remarks.len is 0 return;
+		int here: d.text.caret;
+		int best: -1;
+		int first: -1;
+		int best_pos: 0;
+		int first_pos: 0;
+		while int i: 0; i < d.remarks.len; i++;
+			int pos: (d.Place: d.remarks:i.line d.remarks:i.from);
+			if pos > here and (best < 0 or pos < best_pos)
+				best is i;
+				best_pos is pos;
+			;;
+			if first < 0 or pos < first_pos
+				first is i;
+				first_pos is pos;
+			;;
+		;;
+		if best < 0
+			best is first;
+		;;
+		call GoTo: d d.remarks:best.line d.remarks:best.from;
+	[end]
+
+	# a file's text as phi lays it out, only what's different changed, so that the caret and the view stay
+	[LaidOut: ref Doc d; str whole;]
+		ptr<EdText> t: d.text;
+		ptr<u8> had: (t.Contents);
+		int a: (t.Length);
+		int b: whole.len;
+		int from: 0;
+		while from < a and from < b and had:from is whole:from
+			from++;
+		;;
+		if from is a and from is b
+			note is 'laid out already';
+			return;
+		;;
+		while a > from and b > from and had:(a - 1) is whole:(b - 1)
+			a--;
+			b--;
+		;;
+		while from > 0 and (had:from & 0xC0) is 0x80
+			from--;
+		;;
+		int line: (d.LineOf: t.caret);
+		int column: (t.Column: t.caret);
+		ptr<u8> its: whole;
+		call t.Break;
+		call t.Select: from a;
+		bln all: (t.Insert: its + from b - from);
+		call t.Break;
+		call d.Touch;
+		call t.MoveTo: (t.PosAt: line column) false;
+		note is 'laid out';
+	[end]
+
+	# a line of output that names a place (name.phi:12:5: error: ...) gone to
+	[Follow: int pos: 0;]
+		ref Doc o: Runs.output;
+		int line: (o.LineOf: pos);
+		new Buffer all;
+		while int i: o.starts:line; i < (o.End_: line); i++;
+			call all.AddByte: (o.text.At: i) as u8;
+		;;
+		str said: ('' (all.Text));
+		int stop: (Strings.Find: said '.phi:' 0);
+		if stop < 0
+			stop is (Strings.Find: said '.asm:' 0);
+		;;
+		if stop < 0 return;
+		str file: (Strings.Trim: (Strings.Part: said 0 stop + 4));
+		int i: stop + 5;
+		int row: 0;
+		int column: 0;
+		while (Syntax.IsDigit: said:i as u8)
+			row is row * 10 + said:i - '0';
+			i++;
+		;;
+		if row is 0 return;
+		if said:i is ':'
+			i++;
+			while (Syntax.IsDigit: said:i as u8)
+				column is column * 10 + said:i - '0';
+				i++;
+			;;
+		;;
+		if column is 0
+			column is 1;
+		;;
+		if not (Paths.IsFull: file)
+			file is (Paths.Join: Runs.folder file);
+		;;
+		if not (Files.IsFile: file) return;
+		if not (OpenPath: file) return;
+		call GoTo: Docs.current row - 1 column - 1;
+	[end]
+
+	# ---------------------------------------------------------------- keys
+
+	# after what's typed or taken out
+	[Edited: ref Doc d;]
+		call d.Touch;
+		note is '';
+		call Editor.Follow: edit d;
+		dirty is true;
+	[end]
+
+	# letters typed
+	[Typed: ptr<u8> text: '';]
+		dirty is true;
+		Editor.caret_on is true;
+		if question is not NO_QUESTION return;
+		int n: (Strings.Length: text);
+		if focus is FINDER
+			bln all: (sought.Insert: text n);
+			if not going_to call Look;
+			return;
+		;;
+		if focus is OUTPUT
+			if Runs.going
+				Runs.typed++ text;
+				Runs.spoken is true;
+				call Runs.output.text.ToEnd: false;
+				call Editor.Follow: out_ Runs.output;
+			;;
+			return;
+		;;
+		if Docs.current is empty return;
+		ref Doc d: Docs.current;
+		if n is 1
+			bln one: (d.text.Typed: text:0);
+		;;
+		else
+			bln all: (d.text.Insert: text n);
+		;;
+		call d.Touch;
+		call Editor.Closes: d;
+		call Edited: d;
+		if n is 1 and text:0 is '.' and d.language is Syntax.PHI
+			call AskChoices;
+		;;
+		elif choosing
+			call Narrow;
+		;;
+	[end]
+
+	# the first one from where the search began, as it's typed
+	[Look]
+		if Docs.current is empty return;
+		ref Doc d: Docs.current;
+		int n: (sought.Length);
+		if n is 0 return;
+		int pos: (d.text.Find: (sought.Contents) n (d.text.SelectionStart) true);
+		if pos < 0
+			pos is (d.text.Find: (sought.Contents) n 0 true);
+		;;
+		if pos < 0 return;
+		call d.text.Select: pos pos + n;
+		call Editor.Reveal: edit d;
+	[end]
+
+	# a key pressed: ctrl is Cmd on a Mac
+	[Key: u32 key: 0; bln ctrl: false; bln shift: false; bln alt: false;]
+		dirty is true;
+		Editor.caret_on is true;
+		if question is not NO_QUESTION
+			if key is SDL.SDLK_ESCAPE call Answer: 2;
+			if key is SDL.SDLK_RETURN call Answer: 0;
+			return;
+		;;
+		if menu
+			menu is false;
+			return;
+		;;
+		if choosing
+			if key is SDL.SDLK_ESCAPE
+				choosing is false;
+				return;
+			;;
+			if key is SDL.SDLK_RETURN or key is SDL.SDLK_TAB
+				call Choose;
+				return;
+			;;
+			if key is SDL.SDLK_DOWN or key is SDL.SDLK_UP
+				if key is SDL.SDLK_DOWN and picked + 1 < fits.len
+					picked++;
+				;;
+				if key is SDL.SDLK_UP and picked > 0
+					picked--;
+				;;
+				if picked < choose_top
+					choose_top is picked;
+				;;
+				if picked >= choose_top + SHOWN
+					choose_top is picked - SHOWN + 1;
+				;;
+				return;
+			;;
+			if key is not SDL.SDLK_BACKSPACE
+				choosing is false;
+			;;
+		;;
+		if (Everywhere: key ctrl shift alt) return;
+		if focus is FINDER
+			call FinderKey: key ctrl shift alt;
+			return;
+		;;
+		if focus is OUTPUT
+			call OutputKey: key ctrl shift;
+			return;
+		;;
+		if Docs.current is empty return;
+		ref Doc d: Docs.current;
+		if (Move: d.text (edit.Rows) key ctrl shift alt)
+			call Editor.Follow: edit d;
+			note is '';
+			return;
+		;;
+		call EditKey: d key ctrl shift alt;
+	[end]
+
+	# keys that do the same whatever has them
+	[Everywhere: u32 key: 0; bln ctrl: false; bln shift: false; bln alt: false; : bln]
+		if key is SDL.SDLK_F5
+			if shift
+				call Runs.Stop;
+			;;
+			elif not Runs.going
+				call Start_: true;
+			;;
+			return true;
+		;;
+		if key is SDL.SDLK_F8
+			call NextRemark;
+			return true;
+		;;
+		if key is SDL.SDLK_F12
+			if Docs.current exists
+				if not (Server.Ask: Docs.current Server.WHERE)
+					note is 'phi lsp isn\'t running';
+				;;
+			;;
+			return true;
+		;;
+		if key is SDL.SDLK_F3
+			call FindNext: shift;
+			return true;
+		;;
+		if alt and key is SDL.SDLK_LEFT and (ctrl or not mac)
+			call Back;
+			return true;
+		;;
+		if not ctrl return false;
+		if key is SDL.SDLK_N
+			call NewFile;
+			return true;
+		;;
+		if key is SDL.SDLK_O
+			if shift call Dialog: OPEN_FOLDER;
+			if not shift call Dialog: OPEN_FILE;
+			return true;
+		;;
+		if key is SDL.SDLK_S
+			ref Doc d: Docs.current;
+			if shift and d exists
+				about is d;
+				then is NO_MORE;
+				call Dialog: SAVE_AS;
+				return true;
+			;;
+			call Save: d NO_MORE false;
+			return true;
+		;;
+		if key is SDL.SDLK_W
+			call Close: Docs.current;
+			return true;
+		;;
+		if key is SDL.SDLK_Q
+			call Quit: false;
+			return true;
+		;;
+		if key is SDL.SDLK_B
+			call Start_: false;
+			return true;
+		;;
+		if key is SDL.SDLK_R
+			if not Runs.going call Start_: true;
+			return true;
+		;;
+		if key is SDL.SDLK_PERIOD
+			call Runs.Stop;
+			return true;
+		;;
+		if key is SDL.SDLK_F
+			call OpenFinder: false;
+			return true;
+		;;
+		if key is SDL.SDLK_G or key is SDL.SDLK_L
+			call OpenFinder: true;
+			return true;
+		;;
+		if key is SDL.SDLK_I and shift
+			if Docs.current exists
+				if not (Server.Ask: Docs.current Server.LAYOUT)
+					note is 'phi lsp isn\'t running';
+				;;
+			;;
+			return true;
+		;;
+		if key is SDL.SDLK_TAB or key is SDL.SDLK_PAGEDOWN or key is SDL.SDLK_PAGEUP
+			call NextTab: shift or key is SDL.SDLK_PAGEUP;
+			return true;
+		;;
+		if key is SDL.SDLK_EQUALS or key is SDL.SDLK_KP_PLUS or key is SDL.SDLK_PLUS
+			call Gfx.Zoom: 1;
+			return true;
+		;;
+		if key is SDL.SDLK_MINUS or key is SDL.SDLK_KP_MINUS
+			call Gfx.Zoom: -1;
+			return true;
+		;;
+		if key is SDL.SDLK_0
+			call Gfx.Zoom: 0;
+			return true;
+		;;
+	[end: false]
+
+	[NextTab: bln back_: false;]
+		int n: Docs.open.len;
+		if n < 2 return;
+		int i: 0;
+		while i < n and Docs.open:i is not Docs.current
+			i++;
+		;;
+		if back_
+			i is (i + n - 1) % n;
+		;;
+		else
+			i is (i + 1) % n;
+		;;
+		ref Doc d: Docs.open:i;
+		call Show: d;
+	[end]
+
+	# the caret moved, in any text: true when this key does that. A word is Alt's on a Mac and Ctrl's elsewhere
+	[Move: ptr<EdText> t: 0; int rows: 1; u32 key: 0; bln ctrl: false; bln shift: false; bln alt: false; : bln]
+		bln word: ctrl;
+		if mac
+			word is alt;
+		;;
+		if key is SDL.SDLK_LEFT
+			if word
+				call t.WordLeft: shift;
+			;;
+			elif ctrl
+				call Home: t shift;
+			;;
+			else
+				call t.Left: shift;
+			;;
+			return true;
+		;;
+		if key is SDL.SDLK_RIGHT
+			if word
+				call t.WordRight: shift;
+			;;
+			elif ctrl
+				call t.ToLineEnd: shift;
+			;;
+			else
+				call t.Right: shift;
+			;;
+			return true;
+		;;
+		if key is SDL.SDLK_UP or key is SDL.SDLK_DOWN
+			if alt or (ctrl and not mac) return false;
+			if ctrl and key is SDL.SDLK_UP
+				call t.ToStart: shift;
+			;;
+			elif ctrl
+				call t.ToEnd: shift;
+			;;
+			elif key is SDL.SDLK_UP
+				call t.Vertical: -1 shift;
+			;;
+			else
+				call t.Vertical: 1 shift;
+			;;
+			return true;
+		;;
+		if key is SDL.SDLK_PAGEUP
+			call t.Vertical: 1 - rows shift;
+			return true;
+		;;
+		if key is SDL.SDLK_PAGEDOWN
+			call t.Vertical: rows - 1 shift;
+			return true;
+		;;
+		if key is SDL.SDLK_HOME
+			if ctrl
+				call t.ToStart: shift;
+			;;
+			else
+				call Home: t shift;
+			;;
+			return true;
+		;;
+		if key is SDL.SDLK_END
+			if ctrl
+				call t.ToEnd: shift;
+			;;
+			else
+				call t.ToLineEnd: shift;
+			;;
+			return true;
+		;;
+		if ctrl and key is SDL.SDLK_A
+			call t.SelectAll;
+			return true;
+		;;
+	[end: false]
+
+	# to a line's first letter, or its very start from there
+	[Home: ptr<EdText> t: 0; bln shift: false;]
+		int start: (t.LineStart: t.caret);
+		int pos: start;
+		while (t.At: pos) is '\t' or (t.At: pos) is ' '
+			pos++;
+		;;
+		if pos is t.caret
+			pos is start;
+		;;
+		call t.MoveTo: pos shift;
+	[end]
+
+	[Copy: ptr<EdText> t: 0; : bln]
+		int n: (t.Selected);
+		if n is 0 return false;
+		ptr<u8> room: new u8[n + 1];
+		int got: (t.CopySelection: room n + 1);
+		room:got is 0;
+		bln ok: (SDL.SetClipboardText: room);
+		free room;
+	[end: ok]
+
+	# what's on the clipboard, its lines ending as ours do
+	[Paste: ptr<EdText> t: 0; : bln]
+		ptr<u8> had: (SDL.GetClipboardText);
+		if had is 0 return false;
+		new Buffer text;
+		while int i: 0; had:i is not 0; i++;
+			if had:i is not '\r' call text.AddByte: had:i;
+		;;
+		call SDL.free: had;
+		if text.bytes.len is 0 return false;
+		call t.Break;
+		bln all: (t.Insert: (text.Text) text.bytes.len);
+		call t.Break;
+	[end: true]
+
+	# keys that change a file
+	[EditKey: ref Doc d; u32 key: 0; bln ctrl: false; bln shift: false; bln alt: false;]
+		ptr<EdText> t: d.text;
+		bln did: false;
+		bln word: ctrl;
+		if mac
+			word is alt;
+		;;
+		if key is SDL.SDLK_ESCAPE
+			if finding
+				call CloseFinder;
+			;;
+			elif (t.HasSelection)
+				call t.MoveTo: t.caret false;
+			;;
+			return;
+		;;
+		if key is SDL.SDLK_RETURN or key is SDL.SDLK_KP_ENTER
+			call Editor.NewLine: d;
+			did is true;
+		;;
+		if key is SDL.SDLK_BACKSPACE
+			if mac and ctrl and not (t.HasSelection)
+				call t.ToLineStart: true;
+				did is (t.DeleteSelection);
+			;;
+			else
+				did is (t.Backspace: word);
+			;;
+		;;
+		if key is SDL.SDLK_DELETE
+			did is (t.Delete: word);
+		;;
+		if key is SDL.SDLK_TAB
+			int first: (d.LineOf: (t.SelectionStart));
+			int last: (d.LineOf: (t.SelectionEnd));
+			if shift or first is not last
+				call Editor.Indent: d shift;
+				if first is last call t.MoveTo: t.caret false;
+				did is true;
+			;;
+			else
+				did is (t.Typed: '\t');
+			;;
+		;;
+		if ctrl and key is SDL.SDLK_Z
+			if shift
+				did is (t.Redo);
+			;;
+			else
+				did is (t.Undo);
+			;;
+		;;
+		if ctrl and key is SDL.SDLK_Y
+			did is (t.Redo);
+		;;
+		if ctrl and key is SDL.SDLK_C
+			bln copied: (Copy: t);
+			return;
+		;;
+		if ctrl and key is SDL.SDLK_X
+			if (Copy: t)
+				did is (t.DeleteSelection);
+			;;
+		;;
+		if ctrl and key is SDL.SDLK_V
+			did is (Paste: t);
+		;;
+		if ctrl and key is SDL.SDLK_SLASH
+			call Editor.Comment: d;
+			did is true;
+		;;
+		if ctrl and key is SDL.SDLK_SPACE
+			call AskChoices;
+			return;
+		;;
+		if not did return;
+		call Edited: d;
+		if choosing call Narrow;
+	[end]
+
+	[FinderKey: u32 key: 0; bln ctrl: false; bln shift: false; bln alt: false;]
+		if key is SDL.SDLK_ESCAPE
+			call CloseFinder;
+			return;
+		;;
+		if key is SDL.SDLK_RETURN or key is SDL.SDLK_KP_ENTER
+			if not going_to
+				call FindNext: shift;
+				return;
+			;;
+			int line: 0;
+			ptr<u8> said: (sought.Contents);
+			while int i: 0; said:i is not 0 and line < 10000000; i++;
+				if (Syntax.IsDigit: said:i)
+					line is line * 10 + said:i - '0';
+				;;
+			;;
+			call CloseFinder;
+			if line > 0 call GoTo: Docs.current line - 1 0;
+			return;
+		;;
+		if (Move: sought 1 key ctrl shift alt) return;
+		bln word: ctrl;
+		if mac
+			word is alt;
+		;;
+		bln did: false;
+		if key is SDL.SDLK_BACKSPACE
+			did is (sought.Backspace: word);
+		;;
+		if key is SDL.SDLK_DELETE
+			did is (sought.Delete: word);
+		;;
+		if ctrl and key is SDL.SDLK_V
+			did is (Paste: sought);
+		;;
+		if ctrl and key is SDL.SDLK_C
+			bln copied: (Copy: sought);
+		;;
+		if did and not going_to call Look;
+	[end]
+
+	# keys in the output: what's typed is a running program's, and the rest is moving about and copying
+	[OutputKey: u32 key: 0; bln ctrl: false; bln shift: false;]
+		ref Doc o: Runs.output;
+		if ctrl and key is SDL.SDLK_C
+			bln copied: (Copy: o.text);
+			return;
+		;;
+		if ctrl and key is SDL.SDLK_A
+			call o.text.SelectAll;
+			return;
+		;;
+		if key is SDL.SDLK_ESCAPE
+			focus is EDITOR;
+			return;
+		;;
+		if key is SDL.SDLK_PAGEUP
+			o.top is o.top - (out_.Rows) + 1;
+			return;
+		;;
+		if key is SDL.SDLK_PAGEDOWN
+			o.top is o.top + (out_.Rows) - 1;
+			return;
+		;;
+		if not Runs.going return;
+		if key is SDL.SDLK_RETURN or key is SDL.SDLK_KP_ENTER
+			call Runs.Enter;
+		;;
+		if key is SDL.SDLK_BACKSPACE and Runs.typed.len > 0
+			int start: (Utf8.Before: Runs.typed Runs.typed.len);
+			Runs.typed is (Strings.Part: Runs.typed 0 start);
+		;;
+		if ctrl and key is SDL.SDLK_V
+			ptr<u8> had: (SDL.GetClipboardText);
+			if had is not 0
+				while int i: 0; had:i is not 0; i++;
+					if had:i is '\n'
+						call Runs.Enter;
+					;;
+					elif had:i >= ' '
+						Runs.typed++ had:i as chr;
+					;;
+				;;
+				call SDL.free: had;
+			;;
+		;;
+	[end]
+
+	# ---------------------------------------------------------------- the mouse
+
+	[Down: int x: 0; int y: 0; int clicks: 1; bln shift: false;]
+		dirty is true;
+		Editor.caret_on is true;
+		pressed_x is x;
+		pressed_y is y;
+		mouse_x is x;
+		mouse_y is y;
+		if question is not NO_QUESTION
+			Pane a;
+			while int i: 0; i < answers.len; i++;
+				call AnswerAt: i a;
+				if (a.Has: x y)
+					call Answer: i;
+					return;
+				;;
+			;;
+			return;
+		;;
+		if menu
+			menu is false;
+			Pane m;
+			while int i: 0; i < targets.len; i++;
+				call MenuAt: i m;
+				if (m.Has: x y)
+					target is i;
+				;;
+			;;
+			return;
+		;;
+		if choosing
+			Pane c;
+			call ChoicesAt: c;
+			if (c.Has: x y)
+				picked is choose_top + (y - c.y) / (Gfx.row:Gfx.CODE + (Gfx.S: 2));
+				if picked < fits.len call Choose;
+				return;
+			;;
+			choosing is false;
+		;;
+		int near: (Gfx.S: 4);
+		if x >= tree.x + tree.w - near and x <= tree.x + tree.w + near and y >= tree.y and y < status.y
+			drag is TREE_EDGE;
+			return;
+		;;
+		if x > tree.w and y >= out_tabs.y - near and y <= out_tabs.y + near
+			drag is OUT_EDGE;
+			return;
+		;;
+		if (top_.Has: x y)
+			call Press: (ButtonUnder: x y);
+			return;
+		;;
+		if (tree.Has: x y)
+			int i: (Tree.At_: tree.y tree.h y);
+			if i < 0 return;
+			str path: Tree.rows:i.path;
+			if Tree.rows:i.folder
+				call Tree.Turn: path;
+			;;
+			elif not (OpenPath: path) return;
+			return;
+		;;
+		bln cross: false;
+		int tab: (TabUnder: x y addr cross);
+		if tab >= 0
+			ref Doc d: Docs.open:tab;
+			if cross
+				call Close: d;
+			;;
+			else
+				call Show: d;
+			;;
+			return;
+		;;
+		if (status.Has: x y)
+			if Runs.version.len is 0 and x > status.w - (Gfx.S: 300) call Dialog: CHOOSE_PHI;
+			return;
+		;;
+		if finding and (find.Has: x y)
+			focus is FINDER;
+			return;
+		;;
+		if (edit.Has: x y) and Docs.current exists
+			focus is EDITOR;
+			note is '';
+			ref Doc d: Docs.current;
+			if x >= edit.x + edit.w - (Editor.BarWidth)
+				drag is TEXT_BAR;
+				call Editor.Dragged: edit d y;
+				return;
+			;;
+			call Press_: edit d x y clicks shift;
+			drag is TEXT;
+			return;
+		;;
+		if (out_.Has: x y)
+			focus is OUTPUT;
+			if x >= out_.x + out_.w - (Editor.BarWidth)
+				drag is OUT_BAR;
+				call Editor.Dragged: out_ Runs.output y;
+				return;
+			;;
+			call Press_: out_ Runs.output x y clicks shift;
+			drag is OUT_TEXT;
+		;;
+	[end]
+
+	# the caret put where the mouse is, or a word or a line selected
+	[Press_: Pane p; ref Doc d; int x: 0; int y: 0; int clicks: 1; bln shift: false;]
+		int pos: (Editor.Under: p d x y);
+		if clicks is 2
+			call d.text.SelectWord: pos;
+			return;
+		;;
+		if clicks >= 3
+			call d.text.SelectLine: pos;
+			return;
+		;;
+		call d.text.MoveTo: pos shift;
+	[end]
+
+	[ButtonUnder: int x: 0; int y: 0; : int]
+		while int i: 0; i < BUTTONS; i++;
+			if (buttons:i.Has: x y) return i;
+		;;
+	[end: -1]
+
+	[Press: int button: 0;]
+		if button is NEW call NewFile;
+		if button is OPEN call Dialog: OPEN_FOLDER;
+		if button is SAVE call Save: Docs.current NO_MORE false;
+		if button is TARGET
+			menu is true;
+		;;
+		if button is BUILD call Start_: false;
+		if button is PLAY call Start_: true;
+	[end]
+
+	[Moved: int x: 0; int y: 0;]
+		mouse_x is x;
+		mouse_y is y;
+		if drag is TREE_EDGE
+			tree_w is (x / Gfx.scale) as int;
+			if tree_w < 80
+				tree_w is 80;
+			;;
+			call Place;
+			return;
+		;;
+		if drag is OUT_EDGE
+			out_h is ((status.y - y) / Gfx.scale) as int;
+			if out_h < 40
+				out_h is 40;
+			;;
+			call Place;
+			return;
+		;;
+		if drag is TEXT_BAR
+			call Editor.Dragged: edit Docs.current y;
+			dirty is true;
+			return;
+		;;
+		if drag is OUT_BAR
+			call Editor.Dragged: out_ Runs.output y;
+			dirty is true;
+			return;
+		;;
+		if drag is TEXT or drag is OUT_TEXT
+			call Extend;
+			return;
+		;;
+		int was: over * 100000 + over_tab * 1000 + Tree.over * 10 + over_target + over_answer;
+		over is (ButtonUnder: x y);
+		bln cross: false;
+		over_tab is (TabUnder: x y addr cross);
+		Tree.over is -1;
+		if (tree.Has: x y)
+			Tree.over is (Tree.At_: tree.y tree.h y);
+		;;
+		over_target is -1;
+		over_answer is -1;
+		Pane p;
+		if menu
+			while int i: 0; i < targets.len; i++;
+				call MenuAt: i p;
+				if (p.Has: x y)
+					over_target is i;
+				;;
+			;;
+		;;
+		if question is not NO_QUESTION
+			while int i: 0; i < answers.len; i++;
+				call AnswerAt: i p;
+				if (p.Has: x y)
+					over_answer is i;
+				;;
+			;;
+		;;
+		if over * 100000 + over_tab * 1000 + Tree.over * 10 + over_target + over_answer is not was
+			dirty is true;
+		;;
+		call Pointer: x y;
+	[end]
+
+	# the pointer as it is over what it's over
+	[Pointer: int x: 0; int y: 0;]
+		ptr<SDL_Cursor> wanted: arrow;
+		int near: (Gfx.S: 4);
+		if question is NO_QUESTION and not menu
+			if ((edit.Has: x y) and Docs.current exists) or (out_.Has: x y) or (find.Has: x y)
+				wanted is beam;
+			;;
+			if x >= tree.w - near and x <= tree.w + near and y >= tree.y and y < status.y
+				wanted is sideways;
+			;;
+			elif x > tree.w and y >= out_tabs.y - near and y <= out_tabs.y + near
+				wanted is updown;
+			;;
+		;;
+		if wanted is shown_cursor return;
+		shown_cursor is wanted;
+		bln ok: (SDL.SetCursor: wanted);
+	[end]
+
+	# what's selected stretched to the mouse, the text moving when it's outside
+	[Extend]
+		if drag is TEXT and Docs.current exists
+			ref Doc d: Docs.current;
+			call d.text.MoveTo: (Editor.Under: edit d mouse_x mouse_y) true;
+			call Editor.Follow: edit d;
+			dirty is true;
+		;;
+		if drag is OUT_TEXT
+			call Runs.output.text.MoveTo: (Editor.Under: out_ Runs.output mouse_x mouse_y) true;
+			call Editor.Follow: out_ Runs.output;
+			dirty is true;
+		;;
+	[end]
+
+	[Up: int x: 0; int y: 0;]
+		int was: drag;
+		drag is NOTHING;
+		dirty is true;
+		int near: (Gfx.S: 3);
+		if was is OUT_TEXT and x >= pressed_x - near and x <= pressed_x + near and y >= pressed_y - near and y <= pressed_y + near and not (Runs.output.text.HasSelection)
+			call Follow: Runs.output.text.caret;
+		;;
+	[end]
+
+	[Wheel: int x: 0; int y: 0; f32 across: 0; f32 down: 0;]
+		dirty is true;
+		int rows: (down * 3) as int;
+		if rows is 0 and down is not 0
+			rows is 1;
+			if down < 0
+				rows is -1;
+			;;
+		;;
+		if (tree.Has: x y)
+			call Tree.Scroll: 0 - rows tree.h;
+			return;
+		;;
+		if (out_.Has: x y)
+			call Turn: Runs.output 0 - rows (across * 3) as int;
+			call Editor.Limit: out_ Runs.output;
+			return;
+		;;
+		if Docs.current is empty return;
+		choosing is false;
+		call Turn: Docs.current 0 - rows (across * 3) as int;
+		call Editor.Limit: edit Docs.current;
+	[end]
+
+	[Turn: ref Doc d; int rows: 0; int columns: 0;]
+		d.top is d.top + rows;
+		d.left is d.left + columns;
+	[end]
+
+	# ---------------------------------------------------------------- what has come since
+
+	[Tick]
+		if chosen_ is not 0 call Picked;
+		if (Runs.Poll)
+			dirty is true;
+			if not Runs.going
+				call Tree.Look;             # (what was built is there now)
+				# (back to the file, unless something was being typed for it: the rest of that isn't to go there)
+				if focus is OUTPUT and Docs.current exists and not Runs.spoken
+					focus is EDITOR;
+				;;
+			;;
+		;;
+		if Runs.fresh
+			Runs.fresh is false;
+			dirty is true;
+			if not (Runs.output.text.HasSelection)
+				Runs.output.top is (Runs.output.Lines);
+				call Editor.Limit: out_ Runs.output;
+			;;
+		;;
+		call Server.Poll;
+		if Server.told
+			Server.told is false;
+			dirty is true;
+		;;
+		if Server.answer is not 0 call Answered;
+		if (drag is TEXT or drag is OUT_TEXT) and (mouse_y < edit.y or mouse_y >= edit.y + edit.h)
+			call Extend;
+		;;
+	[end]
+
+	[Answered]
+		int what: Server.answer;
+		Server.answer is 0;
+		dirty is true;
+		if Docs.current is empty return;
+		if what is Server.WHERE
+			if Server.place.len is 0
+				note is 'there\'s nothing to go to';
+				return;
+			;;
+			call Remember;
+			if not (OpenPath: Server.place) return;
+			call GoTo: Docs.current Server.line Server.letter;
+			return;
+		;;
+		if Server.about is not Docs.current return;
+		if what is Server.CHOICES call Narrow;
+		if what is Server.LAYOUT
+			if Server.laid.len is 0
+				note is 'it can\'t be laid out while it has errors, or it is already';
+				return;
+			;;
+			call LaidOut: Docs.current Server.laid;
+		;;
+	[end]
+}

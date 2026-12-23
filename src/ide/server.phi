@@ -1,0 +1,455 @@
+# phi lsp, phi's own server for editors: it's told what's in the files that are open as they change, and says what's wrong
+# in them, where a name is declared, what could be written next, and how a file is laid out.
+use data.buffer;
+use data.json;
+use user.paths;
+use user.programs;
+use user.strings;
+use ide.docs;
+use ide.runs;
+use ide.syntax;
+use ide.tree;
+
+struct.Choice
+{
+	new str label;
+	new str detail;
+	int kind;
+}
+
+phi.Server:Library
+{
+	# what's been asked
+	const int NOTHING: 0;
+	const int WHERE: 1;
+	const int CHOICES: 2;
+	const int LAYOUT: 3;
+
+	const int PAUSE: 60;                # ms after the last change before it's told
+	const int AFTER: 300;               # and after that before it's asked if it's done (it waits 150 for more to change)
+
+	new Command its;
+	str root_: '';                      # the folder it was started for
+	bln ready: false;                   # it has said it is
+	int starts: 0;                      # how often it's been started
+	int next: 1;                        # the next question's number
+	int asked: 0;                       # the one that's waited for, what it is, and of which version of which file
+	int question: 0;
+	ref Doc about;
+	int version: 0;
+	# It says what's wrong only when that has changed. So once it's had time to begin looking, it's sent a question that it
+	# doesn't know, which it says when it's looked.
+	bln settled: true;
+	int still: 0;                       # that question's number
+	int sent_ms: 0;                     # when it was last sent anything
+
+	# answers, for the window to take
+	bln told: false;                    # there's something new in a file's remarks
+	int answer: 0;                      # a question's been answered: which kind
+	str place: '';                      # WHERE: a file, and the line and letter in it
+	int line: 0;
+	int letter: 0;
+	new Choice choices[];
+	str laid: '';                       # LAYOUT: the whole file
+
+	[Start: ptr<u8> root: '';]
+		ready is false;
+		asked is 0;
+		still is 0;
+		settled is true;
+		root_ is ('' root);
+		if Runs.phi_.len is 0 or starts > 4 return;
+		starts++;
+		its.program is Runs.phi_;
+		its.arguments.len is 0;
+		its.arguments++ 'lsp';
+		its.keep is true;
+		its.sends is true;
+		its.settings.len is 0;
+		if not HostStartup.ANY_CASE
+			its.settings++ ('PATH=' Runs.path);
+		;;
+		if call its.Start throws err return;
+		while each d in Docs.open
+			d.told is -1;
+		;;
+		new JsonWriter w;
+		call Head: w 'initialize' 0;
+		call w.Name: 'params';
+		call w.Open;
+		call w.Name: 'processId';
+		call w.Null;
+		call w.Name: 'rootUri';
+		call w.Text: (Address: root);
+		call w.Name: 'capabilities';
+		call w.Open;
+		call w.Close;
+		call w.Close;
+		call Send: w;
+	[end]
+
+	[Stop]
+		if its.going
+			call its.Stop;
+		;;
+	[end]
+
+	# a message's beginning: a question has a number, news has -1
+	[Head: JsonWriter w; ptr<u8> method_: ''; int id: -1;]
+		call w.Open;
+		call w.Name: 'jsonrpc';
+		call w.Text: '2.0';
+		if id >= 0
+			call w.Name: 'id';
+			call w.Whole: id;
+		;;
+		call w.Name: 'method';
+		call w.Text: method_;
+	[end]
+
+	[Send: JsonWriter w;]
+		call w.Close;
+		str head: ('Content-Length: ' w.text.bytes.len '\r\n\r\n');
+		sent_ms is (OS.GetTicks) as int;
+		if not (its.Send: head head.len) return;
+		bln sent: (its.Send: (w.text.Text) w.text.bytes.len);
+	[end]
+
+	# a file's address: file:///folder/name.phi
+	[Address: ptr<u8> path: ''; : str]
+		new Buffer to;
+		call to.Add: 'file://';
+		if path:0 is not '/'
+			call to.AddByte: '/';
+		;;
+		while int i: 0; path:i is not 0; i++;
+			u8 c: path:i;
+			if c is '\\'
+				call to.AddByte: '/';
+			;;
+			elif (Syntax.IsDigit: c) or ((Syntax.IsLetter: c) and c < 128) or c is '/' or c is '.' or c is '-' or c is '~' or c is ':'
+				call to.AddByte: c;
+			;;
+			else
+				call to.AddByte: '%';
+				call to.AddHex: c 2;
+			;;
+		;;
+	[end: ('' (to.Text))]
+
+	[Path: ptr<u8> address: ''; : str]
+		new Buffer to;
+		int i: 0;
+		if (Strings.Starts: address 'file://')
+			i is 7;
+		;;
+		while address:i is not 0
+			if address:i is '%' and address:(i + 1) is not 0 and address:(i + 2) is not 0
+				call to.AddByte: ((Hex: address:(i + 1)) * 16 + (Hex: address:(i + 2))) as u8;
+				i++ 3;
+				continue;
+			;;
+			call to.AddByte: address:i;
+			i++;
+		;;
+		ptr<u8> path: (to.Text);
+		# (/C:/folder is C:/folder)
+		if path:0 is '/' and path:1 is not 0 and path:2 is ':' return ('' path + 1);
+	[end: ('' path)]
+
+	[Hex: u8 c: 0; : int]
+		if c >= '0' and c <= '9' return c - '0';
+		if c >= 'a' and c <= 'f' return c - 'a' + 10;
+		if c >= 'A' and c <= 'F' return c - 'A' + 10;
+	[end: 0]
+
+	# ---------------------------------------------------------------- told
+
+	# what's changed in the files that are open; now: without waiting for typing to stop
+	[Tell: bln now: false;]
+		if not ready return;
+		int ms: (OS.GetTicks) as int;
+		while each d in Docs.open
+			if d.language is not Syntax.PHI or d.path.len is 0 or d.told is d.version continue;
+			if not now and d.told >= 0 and ms - d.changed_ms < PAUSE continue;
+			new JsonWriter w;
+			bln first: d.told < 0;
+			if first
+				call Head: w 'textDocument/didOpen';
+			;;
+			else
+				call Head: w 'textDocument/didChange';
+			;;
+			call w.Name: 'params';
+			call w.Open;
+			call w.Name: 'textDocument';
+			call w.Open;
+			call w.Name: 'uri';
+			call w.Text: (Address: d.path);
+			call w.Name: 'version';
+			call w.Whole: d.version;
+			if first
+				call w.Name: 'languageId';
+				call w.Text: 'phi';
+				call w.Name: 'text';
+				call w.Text: (d.text.Contents);
+				call w.Close;
+			;;
+			else
+				call w.Close;
+				call w.Name: 'contentChanges';
+				call w.OpenList;
+				call w.Open;
+				call w.Name: 'text';
+				call w.Text: (d.text.Contents);
+				call w.Close;
+				call w.CloseList;
+			;;
+			call w.Close;
+			d.told is d.version;
+			settled is false;
+			still is 0;
+			call Send: w;
+		;;
+	[end]
+
+	# a file's closed, or has another name: the server needn't keep it
+	[Forget: ref Doc d;]
+		d.remarks.len is 0;
+		if about is d
+			asked is 0;
+		;;
+		if not ready or d.told < 0 return;
+		d.told is -1;
+		new JsonWriter w;
+		call Head: w 'textDocument/didClose';
+		call w.Name: 'params';
+		call w.Open;
+		call w.Name: 'textDocument';
+		call w.Open;
+		call w.Name: 'uri';
+		call w.Text: (Address: d.path);
+		call w.Close;
+		call w.Close;
+		call Send: w;
+	[end]
+
+	# a question about a file, at its caret: false if it can't be asked
+	[Ask: ref Doc d; int what: 0; : bln]
+		if not ready or d.language is not Syntax.PHI or d.path.len is 0 return false;
+		call Tell: true;
+		str method_: 'textDocument/definition';
+		if what is CHOICES
+			method_ is 'textDocument/completion';
+		;;
+		if what is LAYOUT
+			method_ is 'textDocument/formatting';
+		;;
+		new JsonWriter w;
+		call Head: w method_ next;
+		call w.Name: 'params';
+		call w.Open;
+		call w.Name: 'textDocument';
+		call w.Open;
+		call w.Name: 'uri';
+		call w.Text: (Address: d.path);
+		call w.Close;
+		if what is LAYOUT
+			call w.Name: 'options';
+			call w.Open;
+			call w.Name: 'tabSize';
+			call w.Whole: 4;
+			call w.Name: 'insertSpaces';
+			call w.Truth: false;
+			call w.Close;
+		;;
+		else
+			call w.Name: 'position';
+			call w.Open;
+			call w.Name: 'line';
+			call w.Whole: (d.LineOf: d.text.caret);
+			call w.Name: 'character';
+			call w.Whole: (d.Units: d.text.caret);
+			call w.Close;
+		;;
+		call w.Close;
+		asked is next;
+		question is what;
+		about is d;
+		version is d.version;
+		next++;
+		call Send: w;
+	[end: true]
+
+	# ---------------------------------------------------------------- heard
+
+	# is there something it hasn't answered yet?
+	[Busy: : bln]
+		if not its.going return false;
+		if asked > 0 or not ready or not settled return true;
+		while each d in Docs.open
+			if d.language is Syntax.PHI and d.path.len > 0 and d.told is not d.version return true;
+		;;
+	[end: false]
+
+	[Poll]
+		if not its.going return;
+		int rounds: 0;
+		while rounds < 32 and (its.Read: 0)
+			rounds++;
+		;;
+		while (Take)
+		;;
+		if its.errors.bytes.len > 100000
+			call its.errors.Clear;
+		;;
+		if (its.Wait: 0)
+			# (it's ended by itself: another's started, a few times)
+			ready is false;
+			asked is 0;
+			call Start: root_;
+			return;
+		;;
+		call Tell: false;
+		if ready and not settled and still is 0 and (OS.GetTicks) as int - sent_ms > AFTER
+			new JsonWriter w;
+			call Head: w '$/looked' next;
+			still is next;
+			next++;
+			call Send: w;
+		;;
+	[end]
+
+	# the first whole message there is, answered to and taken off: false when there's none
+	[Take: : bln]
+		ptr<u8> all: (its.output.Text);
+		int n: its.output.bytes.len;
+		int head: (Strings.Find: all '\r\n\r\n' 0);
+		if head < 0 return false;
+		int size: 0;
+		while int i: (Strings.Find: all 'Content-Length:' 0) + 15; i < head; i++;
+			if (Syntax.IsDigit: all:i)
+				size is size * 10 + all:i - '0';
+			;;
+			elif all:i is '\r' break;
+		;;
+		if n < head + 4 + size return false;
+		new Json m;
+		if (m.Parse: all + head + 4 size)
+			call Heard: m;
+		;;
+		new Buffer rest;
+		call rest.AddBytes: all + head + 4 + size n - head - 4 - size;
+		call its.output.Clear;
+		call its.output.AddBytes: (rest.Text) rest.bytes.len;
+	[end: true]
+
+	[Heard: Json m;]
+		int method_: (m.Find: 0 'method');
+		if (m.Has: method_)
+			if (Strings.Same: (m.Text: method_) 'textDocument/publishDiagnostics') call Remarks: m;
+			return;
+		;;
+		int id: (m.Find: 0 'id');
+		if not (m.Has: id) return;
+		int number: (m.Whole: id) as int;
+		if number is 0
+			ready is true;
+			new JsonWriter w;
+			call Head: w 'initialized';
+			call w.Name: 'params';
+			call w.Open;
+			call w.Close;
+			call Send: w;
+			return;
+		;;
+		if number is still
+			still is 0;
+			settled is true;
+			return;
+		;;
+		if number is not asked return;
+		asked is 0;
+		if about is empty return;
+		# (one about a version that's gone is no use, but for where a name is)
+		if version is not about.version and question is not WHERE return;
+		int result: (m.Find: 0 'result');
+		answer is question;
+		if question is WHERE
+			place is '';
+			if (m.Is: result JsonKind.LIST)
+				result is (m.First: result);
+			;;
+			if (m.Is: result JsonKind.OBJECT)
+				place is (Path: (m.Text: (m.Find: result 'uri')));
+				line is (m.Whole: (m.At: result 'range.start.line')) as int;
+				letter is (m.Whole: (m.At: result 'range.start.character')) as int;
+			;;
+		;;
+		if question is CHOICES
+			choices.len is 0;
+			int list: result;
+			if (m.Is: result JsonKind.OBJECT)
+				list is (m.Find: result 'items');
+			;;
+			int item: (m.First: list);
+			while item >= 0
+				new Choice c;
+				c.label is ('' (m.Text: (m.Find: item 'label')));
+				int detail: (m.Find: item 'detail');
+				if (m.Has: detail)
+					c.detail is ('' (m.Text: detail));
+				;;
+				c.kind is (m.Whole: (m.Find: item 'kind')) as int;
+				choices++ c;
+				item is (m.Next: item);
+			;;
+			call Sort;
+		;;
+		if question is LAYOUT
+			laid is '';
+			int edit: (m.First: result);
+			if edit >= 0
+				laid is ('' (m.Text: (m.Find: edit 'newText')));
+			;;
+		;;
+	[end]
+
+	# the choices in the order of their names, whatever their letters' case
+	[Sort]
+		while int gap: choices.len / 2; gap > 0; gap is gap / 2;
+			while int i: gap; i < choices.len; i++;
+				int k: i;
+				while k >= gap and (Tree.Before: choices:k.label choices:(k - gap).label)
+					new Choice other;
+					other takes choices:k;
+					choices:k takes choices:(k - gap);
+					choices:(k - gap) takes other;
+					k is k - gap;
+				;;
+			;;
+		;;
+	[end]
+
+	# what's wrong in a file now
+	[Remarks: Json m;]
+		str path: (Path: (m.Text: (m.At: 0 'params.uri')));
+		int which: (Docs.Find: path);
+		if which < 0 return;
+		ref Doc d: Docs.open:which;
+		d.remarks.len is 0;
+		int item: (m.First: (m.At: 0 'params.diagnostics'));
+		while item >= 0
+			new Remark r;
+			r.line is (m.Whole: (m.At: item 'range.start.line')) as int;
+			r.from is (m.Whole: (m.At: item 'range.start.character')) as int;
+			r.line2 is (m.Whole: (m.At: item 'range.end.line')) as int;
+			r.to is (m.Whole: (m.At: item 'range.end.character')) as int;
+			r.severity is (m.Whole: (m.Find: item 'severity')) as int;
+			r.message is ('' (m.Text: (m.Find: item 'message')));
+			d.remarks++ r;
+			item is (m.Next: item);
+		;;
+		told is true;
+	[end]
+}

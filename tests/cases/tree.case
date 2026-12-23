@@ -1,0 +1,40 @@
+file b/two.phi
+|2
+file b/One.phi
+|1
+file B2/x.txt
+|x
+file a.phi
+|a
+file Z.phi
+|z
+file c.txt
+|c
+open {}
+print tree
+= b/
+= B2/
+= a.phi
+= c.txt
+= Z.phi
+row b
+print tree
+= b/
+=   One.phi
+=   two.phi
+= B2/
+= a.phi
+= c.txt
+= Z.phi
+row two.phi
+print tabs
+= [>two.phi]
+row b
+print tree
+= b/
+= B2/
+= a.phi
+= c.txt
+= Z.phi
+open {}/nothing.phi
+~ not opened: can't read

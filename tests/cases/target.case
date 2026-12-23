@@ -1,0 +1,16 @@
+# built for another system, which can't be run here
+file a.phi
+|phi.A:Program
+|{
+|	log 'hi\n';
+|	exit 0;
+|}
+open {}
+open {}/a.phi
+target 3
+key ctrl+b
+wait run
+print output
+= > phi build a.phi --target linux64
+~ built the
+~ > done in

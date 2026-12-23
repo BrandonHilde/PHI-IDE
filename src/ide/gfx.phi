@@ -1,0 +1,501 @@
+# Drawing through SDL's renderer: rectangles, text and icons, in the window's own pixels.
+#
+#   call Gfx.Box: x y w h Gfx.PANEL;
+#   call Gfx.Text: Gfx.UI x y 'Save' Gfx.BRIGHT;            # y is the top of its line
+#   int w: (Gfx.Width: Gfx.UI 'Save');
+#   call Gfx.Icon: 'play' x y size Gfx.GO;
+#
+# Letters and icons are made once, by fontlib and svglib, and kept in one texture (the atlas), white with how much of
+# each pixel they cover in its alpha: the colour is SDL's to give when they're drawn. When it's full it's begun again.
+# A size said in layout units goes through Gfx.S, which makes pixels of them for the screen the window is on.
+use vendor.sdl3;
+use fontlib;
+use imagelib;
+use svglib;
+use data.buffer;
+use data.map;
+use memory.mem;
+use user.strings;
+use user.utf8;
+use ide.assets;
+
+struct.Glyph
+{
+	int x;                          # where it is in the atlas
+	int y;
+	int w;
+	int h;
+	int left;                       # where it goes: right of the pen, and up from the baseline
+	int top;
+	int advance;                    # 64ths of a pixel
+}
+
+phi.Gfx:Library
+{
+	const int ATLAS: 2048;
+
+	# the fonts
+	const int CODE: 0;              # every letter as wide as the next
+	const int UI: 1;
+	const int FONTS: 2;
+
+	# The colours. The editor's are the first PHI-IDE's: lawn green comments, pale violet red text, aquamarine marks.
+	const u32 BACK: 0xFF111111;
+	const u32 PANEL: 0xFF222222;
+	const u32 BAR: 0xFF050505;
+	const u32 LINE: 0xFF333333;
+	const u32 HOVER: 0xFF333A3D;
+	const u32 CHOSEN: 0xFF2C4A44;
+	const u32 MARKED: 0xFF27504A;
+	const u32 CURRENT: 0xFF1B1D1E;
+	const u32 BRIGHT: 0xFFF2F2F2;
+	const u32 PLAIN: 0xFFC8CDD0;
+	const u32 DIM: 0xFF8A9195;
+	const u32 NUMBERS: 0xFF6C7478;
+	const u32 ACCENT: 0xFF7FFFD4;
+	const u32 GO: 0xFF99D47B;
+	const u32 HALT: 0xFFE0706A;
+	const u32 WRONG: 0xFFFF5F5A;
+	const u32 WARNING: 0xFFE8B84A;
+
+	ptr<SDL_Window> window: 0;
+	ptr<SDL_Renderer> renderer: 0;
+	ptr<SDL_Texture> atlas: 0;
+	ptr<SDL_Texture> logo: 0;
+	int width: 0;                       # the window's pixels
+	int height: 0;
+	f64 scale: 1.0;                     # pixels to a layout unit
+	f64 density: 1.0;                   # pixels to one of the units the mouse is said in
+	int code_size: 14;                  # the editor's letters, in layout units
+
+	new Buffer font_bytes[2];
+	ptr<FntFace> faces[2];
+	ptr<FntSize> sizes[2];
+	int ascent[2];
+	int row[2];                         # a line of text's height
+	int cell: 8;                        # an editor's letter's width
+
+	Glyph glyphs[];
+	new Map<u32 int> places;            # 1 + where each is in glyphs, by its font and letter
+	new Map<str int> icons;             # and by an icon's name and size
+	int shelf_x: 0;
+	int shelf_y: 0;
+	int shelf_h: 0;
+	u32 tint: 0;                        # the colour the atlas is being drawn in
+
+	str error: '';
+
+	# a window and all that's drawn with; false, and why in error
+	[Start: int w: 1280; int h: 800; bln hidden: false; : bln]
+		u32 how: SDL.WINDOW_RESIZABLE | SDL.WINDOW_HIGH_PIXEL_DENSITY;
+		if hidden
+			how is how | SDL.WINDOW_HIDDEN;
+		;;
+		window is (SDL.CreateWindow: 'PHI-IDE' w h how as u64);
+		if window is 0 return (Failed);
+		renderer is (SDL.CreateRenderer: window 0);
+		if renderer is 0 return (Failed);
+		bln ok: (SDL.SetRenderVSync: renderer 1);
+		ok is (SDL.SetWindowMinimumSize: window 640 400);
+		ok is (SDL.SetRenderDrawBlendMode: renderer SDL.BLENDMODE_BLEND);
+		call FontLib.Start;
+		call ImageLib.Start;
+		call Assets.code_otf: font_bytes:0;
+		call Assets.ui_ttf: font_bytes:1;
+		while int f: 0; f < FONTS; f++;
+			faces:f is (Fnt.Load: (font_bytes:f.Text) font_bytes:f.bytes.len as u32);
+			if faces:f is 0
+				error is ('a font can\'t be read: ' Fnt.error);
+				return false;
+			;;
+		;;
+		atlas is (SDL.CreateTexture: renderer SDL.PIXELFORMAT_ARGB8888 SDL.TEXTUREACCESS_STATIC ATLAS ATLAS);
+		if atlas is 0 return (Failed);
+		ok is (SDL.SetTextureBlendMode: atlas SDL.BLENDMODE_BLEND);
+		ok is (SDL.SetTextureScaleMode: atlas SDL.SCALEMODE_NEAREST);
+		call Measure;
+		call MakeLogo;
+	[end: true]
+
+	[Failed: : bln]
+		error is ('' (SDL.GetError));
+	[end: false]
+
+	# a layout's units as pixels
+	[S: int units: 0; : int]
+	[end: (units * scale + 0.5) as int]
+
+	# the window's size and its screen's scale, when they may have changed
+	[Measure]
+		bln ok: (SDL.GetWindowSizeInPixels: window addr width addr height);
+		f64 now: (SDL.GetWindowDisplayScale: window);
+		if now < 0.5
+			now is 1.0;
+		;;
+		density is (SDL.GetWindowPixelDensity: window);
+		if density < 0.5
+			density is 1.0;
+		;;
+		if now is not scale or sizes:0 is 0
+			scale is now;
+			call Sizes;
+		;;
+	[end]
+
+	# the fonts at their sizes, and nothing made of them yet
+	[Sizes]
+		while int f: 0; f < FONTS; f++;
+			call Fnt.FreeSize: sizes:f;
+			int units: 13;
+			if f is CODE
+				units is code_size;
+			;;
+			sizes:f is (Fnt.AtSize: faces:f (S: units));
+			ascent:f is sizes:f.ascender / 64;
+			row:f is (sizes:f.ascender - sizes:f.descender + 63) / 64 + (S: 2);
+		;;
+		call Again;
+		cell is (Letter: CODE 'n').advance / 64;
+		if cell < 1
+			cell is 1;
+		;;
+	[end]
+
+	# the editor's letters bigger or smaller; 0 for as they start
+	[Zoom: int by: 0;]
+		int size: code_size + by;
+		if by is 0
+			size is 14;
+		;;
+		if size < 8 or size > 40 return;
+		code_size is size;
+		call Sizes;
+	[end]
+
+	# the atlas emptied
+	[Again]
+		call places.Clear;
+		call icons.Clear;
+		glyphs.len is 0;
+		shelf_x is 0;
+		shelf_y is 0;
+		shelf_h is 0;
+	[end]
+
+	# w by h pixels put in the atlas, straight alpha: which of glyphs they are
+	[Put: ptr<u32> pixels: 0; int w: 0; int h: 0; : int]
+		if shelf_x + w + 1 > ATLAS
+			shelf_x is 0;
+			shelf_y is shelf_y + shelf_h + 1;
+			shelf_h is 0;
+		;;
+		if shelf_y + h + 1 > ATLAS
+			call Again;
+		;;
+		Glyph g;
+		g.x is shelf_x;
+		g.y is shelf_y;
+		g.w is w;
+		g.h is h;
+		if w > 0 and h > 0
+			SDL_Rect r;
+			r.x is g.x;
+			r.y is g.y;
+			r.w is w;
+			r.h is h;
+			bln ok: (SDL.UpdateTexture: atlas addr r pixels as ptr<u8> (w * 4));
+			shelf_x is shelf_x + w + 1;
+			if h > shelf_h
+				shelf_h is h;
+			;;
+		;;
+		glyphs++ g;
+	[end: glyphs.len - 1]
+
+	# ---------------------------------------------------------------- text
+
+	# a letter as it's drawn: its own font's, or the other's where that hasn't it (good until the next is asked for)
+	[Letter: int font: 0; int code: 0; : ptr<Glyph>]
+		u32 key: (font << 24 | code) as u32;
+		int had: (places.Get: key 0);
+		if had > 0 return addr glyphs:(had - 1);
+		int from: font;
+		int glyph: (Fnt.GlyphOf: faces:font code as u32) as int;
+		if glyph is 0
+			int other: (Fnt.GlyphOf: faces:(1 - font) code as u32) as int;
+			if other is not 0
+				from is 1 - font;
+				glyph is other;
+			;;
+		;;
+		ptr<FntBitmap> b: (Fnt.Bitmap: sizes:from glyph as u32);
+		int at_: 0;
+		if b is 0
+			at_ is (Put: 0 0 0);
+		;;
+		else
+			int count: b.width as int * b.height as int;
+			ptr<u32> pixels: new u32[count + 1];
+			while int i: 0; i < count; i++;
+				pixels:i is 0xFFFFFF | (b.pixels:i as u32 << 24);
+			;;
+			at_ is (Put: pixels b.width as int b.height as int);
+			free pixels;
+			glyphs:at_.left is b.left;
+			glyphs:at_.top is b.top;
+			glyphs:at_.advance is b.advance;
+		;;
+		call places.Set: key at_ + 1;
+	[end: addr glyphs:at_]
+
+	[Tint: u32 colour: 0;]
+		if colour is tint return;
+		tint is colour;
+		bln ok: (SDL.SetTextureColorMod: atlas (colour >> 16) as u8 (colour >> 8) as u8 colour as u8);
+		ok is (SDL.SetTextureAlphaMod: atlas (colour >> 24) as u8);
+	[end]
+
+	[Draw: ptr<Glyph> g: 0; int x: 0; int y: 0; u32 colour: 0;]
+		if g.w is 0 return;
+		call Tint: colour;
+		SDL_FRect from;
+		SDL_FRect to;
+		from.x is g.x;
+		from.y is g.y;
+		from.w is g.w;
+		from.h is g.h;
+		to.x is x;
+		to.y is y;
+		to.w is g.w;
+		to.h is g.h;
+		bln ok: (SDL.RenderTexture: renderer atlas addr from addr to);
+	[end]
+
+	# one letter with its line's top at y
+	[Put_: int font: 0; int x: 0; int y: 0; int code: 0; u32 colour: 0;]
+		ptr<Glyph> g: (Letter: font code);
+		call Draw: g x + g.left (y + ascent:font - g.top) colour;
+	[end]
+
+	# some text, no further than right (0: all of it); where it ends
+	[Text: int font: 0; int x: 0; int y: 0; ptr<u8> text: ''; u32 colour: 0; int right: 0; : int]
+		int pen: x * 64;
+		int dots: 0;
+		if right > 0 and x + (Width: font text) > right
+			dots is (Letter: font 0x2026).advance / 64;
+		;;
+		int i: 0;
+		while text:i is not 0
+			int code: (Utf8.At: text i);
+			i++ (Utf8.Size: text i);
+			if code < ' ' continue;
+			ptr<Glyph> g: (Letter: font code);
+			if dots > 0 and (pen + g.advance) / 64 > right - dots
+				call Put_: font (pen + 32) / 64 y 0x2026 colour;
+				return right;
+			;;
+			call Draw: g ((pen + 32) / 64 + g.left) (y + ascent:font - g.top) colour;
+			pen is pen + g.advance;
+		;;
+	[end: (pen + 32) / 64]
+
+	[Width: int font: 0; ptr<u8> text: ''; : int]
+		int pen: 0;
+		int i: 0;
+		while text:i is not 0
+			int code: (Utf8.At: text i);
+			i++ (Utf8.Size: text i);
+			if code < ' ' continue;
+			pen is pen + (Letter: font code).advance;
+		;;
+	[end: (pen + 32) / 64]
+
+	# ---------------------------------------------------------------- shapes
+
+	[Box: int x: 0; int y: 0; int w: 0; int h: 0; u32 colour: 0;]
+		if w <= 0 or h <= 0 return;
+		SDL_FRect r;
+		r.x is x;
+		r.y is y;
+		r.w is w;
+		r.h is h;
+		bln ok: (SDL.SetRenderDrawColor: renderer (colour >> 16) as u8 (colour >> 8) as u8 colour as u8 (colour >> 24) as u8);
+		ok is (SDL.RenderFillRect: renderer addr r);
+	[end]
+
+	# its edges only
+	[Frame: int x: 0; int y: 0; int w: 0; int h: 0; u32 colour: 0;]
+		int t: (S: 1);
+		call Box: x y w t colour;
+		call Box: x y + h - t w t colour;
+		call Box: x y t h colour;
+		call Box: x + w - t y t h colour;
+	[end]
+
+	# a wavy line under what's wrong
+	[Wave: int x: 0; int y: 0; int w: 0; u32 colour: 0;]
+		int step_: (S: 2);
+		int t: (S: 1);
+		while int i: 0; i * step_ < w; i++;
+			int up: 0;
+			if i % 2 is 1
+				up is step_ / 2 + 1;
+			;;
+			int n: step_;
+			if i * step_ + n > w
+				n is w - i * step_;
+			;;
+			call Box: x + i * step_ y - up n t colour;
+		;;
+	[end]
+
+	# nothing's drawn outside it from here on
+	[Clip: int x: 0; int y: 0; int w: 0; int h: 0;]
+		SDL_Rect r;
+		r.x is x;
+		r.y is y;
+		r.w is w;
+		r.h is h;
+		if w < 0
+			r.w is 0;
+		;;
+		if h < 0
+			r.h is 0;
+		;;
+		bln ok: (SDL.SetRenderClipRect: renderer addr r);
+	[end]
+
+	[Whole]
+		bln ok: (SDL.SetRenderClipRect: renderer 0);
+	[end]
+
+	# ---------------------------------------------------------------- icons and the logo
+
+	[Icon: str name; int x: 0; int y: 0; int size: 16; u32 colour: 0;]
+		str key: (name ' ' size);
+		int had: (icons.Get: key 0);
+		if had is 0
+			ptr<u32> pixels: new u32[size * size];
+			call Mem.Fill: pixels as ptr<u8> 0 (size * size * 4) as u32;
+			new Buffer svg;
+			call Drawing: name svg;
+			ptr<SvgDoc> d: (Svg.Open: (svg.Text) svg.bytes.len);
+			if d is not 0
+				bln drawn: (Svg.Draw: d pixels size size size);
+				call Svg.Free: d;
+			;;
+			# (white whatever it was, so that it takes the colour it's given)
+			while int i: 0; i < size * size; i++;
+				pixels:i is pixels:i | 0xFFFFFF;
+			;;
+			had is (Put: pixels size size) + 1;
+			free pixels;
+			call icons.Set: key had;
+		;;
+		call Draw: addr glyphs:(had - 1) x y colour;
+	[end]
+
+	# an icon's drawing: a file's, or one of these, 16 by 16
+	[Drawing: str name; Buffer svg;]
+		if (Strings.Same: name 'play')
+			call Assets.play_svg: svg;
+			return;
+		;;
+		if (Strings.Same: name 'stop')
+			call Assets.stop_svg: svg;
+			return;
+		;;
+		str path: '';
+		if (Strings.Same: name 'folder')
+			path is 'M1.5 3.5h4.2l1.6 1.8h7.2v7.7h-13z';
+		;;
+		elif (Strings.Same: name 'file')
+			path is 'M3.5 1.5h6l3 3v10h-9zM9.5 1.5v3h3';
+		;;
+		elif (Strings.Same: name 'right')
+			path is 'M6 4l4 4-4 4';
+		;;
+		elif (Strings.Same: name 'down')
+			path is 'M4 6l4 4 4-4';
+		;;
+		elif (Strings.Same: name 'close')
+			path is 'M4.5 4.5l7 7M11.5 4.5l-7 7';
+		;;
+		elif (Strings.Same: name 'save')
+			path is 'M2.5 2.5h9l2 2v9h-11zM5 2.5v4h5v-4M4.5 13.5v-4.5h7v4.5';
+		;;
+		elif (Strings.Same: name 'new')
+			path is 'M3.5 1.5h6l3 3v10h-9zM8 6.5v5M5.5 9h5';
+		;;
+		elif (Strings.Same: name 'build')
+			path is 'M2 13.5l6.5-6.5M7 3.5l5.5 5.5 1.5-1.5-5.5-5.5q-2.5-1-4.5 0z';
+		;;
+		elif (Strings.Same: name 'open')
+			path is 'M1.5 13v-9.5h4.2l1.6 1.8h5.2v2M1.5 13l2.3-5.7h11l-2.3 5.7z';
+		;;
+		call svg.Add: ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="' path '" fill="none" stroke="#fff" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round"/></svg>');
+	[end]
+
+	# the logo, at the toolbar's size, and as the window's icon
+	[MakeLogo]
+		new Buffer png;
+		call Assets.logo_png: png;
+		ptr<ImgImage> whole: (Img.Decode: (png.Text) png.bytes.len);
+		if whole is 0 return;
+		int size: (S: 32);
+		ptr<ImgImage> small: (Img.Scale: whole size size Img.BILINEAR);
+		if small is not 0
+			logo is (SDL.CreateTexture: renderer SDL.PIXELFORMAT_ARGB8888 SDL.TEXTUREACCESS_STATIC size size);
+			bln ok: (SDL.UpdateTexture: logo 0 small.pixels as ptr<u8> (size * 4));
+			ok is (SDL.SetTextureBlendMode: logo SDL.BLENDMODE_BLEND);
+			call Img.Free: small;
+		;;
+		ptr<SDL_Surface> icon: (SDL.CreateSurfaceFrom: whole.w whole.h SDL.PIXELFORMAT_ARGB8888 whole.pixels as ptr<u8> (whole.w * 4));
+		if icon is not 0
+			bln set: (SDL.SetWindowIcon: window icon);
+			call SDL.DestroySurface: icon;
+		;;
+		call Img.Free: whole;
+	[end]
+
+	[Logo: int x: 0; int y: 0; int size: 0;]
+		if logo is 0 return;
+		SDL_FRect r;
+		r.x is x;
+		r.y is y;
+		r.w is size;
+		r.h is size;
+		bln ok: (SDL.RenderTexture: renderer logo 0 addr r);
+	[end]
+
+	# ---------------------------------------------------------------- what's on the screen, as a picture
+
+	# the frame that's been drawn, before it's shown, into a PNG file
+	[Shot: str path; : bln]
+		ptr<SDL_Surface> got: (SDL.RenderReadPixels: renderer 0);
+		if got is 0 return (Failed);
+		ptr<SDL_Surface> as_: (SDL.ConvertSurface: got SDL.PIXELFORMAT_ARGB8888);
+		call SDL.DestroySurface: got;
+		if as_ is 0 return (Failed);
+		ImgImage image;
+		image.w is as_.w;
+		image.h is as_.h;
+		image.pixels is new u32[as_.w * as_.h];
+		while int y: 0; y < as_.h; y++;
+			ptr<u32> line_: (as_.pixels + y * as_.pitch) as ptr<u32>;
+			while int x: 0; x < as_.w; x++;
+				image.pixels:(y * as_.w + x) is line_:x | 0xFF000000;
+			;;
+		;;
+		call SDL.DestroySurface: as_;
+		int size: 0;
+		ptr<u8> png: (Img.EncodePng: addr image 6 addr size as ptr<u32>);
+		free image.pixels;
+		if png is 0
+			error is ('' Img.error);
+			return false;
+		;;
+		bln good: (OS.WriteFile: path png size) is 1;
+		free png;
+	[end: good]
+}

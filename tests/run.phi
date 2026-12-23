@@ -1,0 +1,252 @@
+# PHI-IDE's tests: each file in tests/cases says what's in a folder, what somebody does in the window, and what's there
+# then. The window isn't shown, and nothing of the user's is touched (see src/ide/script.phi for what can be done).
+#
+#   phi run build.phi --target macos -- test [cases]
+#
+# In a case, a line that starts with
+#   file NAME      begins a file; the lines after it that start with a | are what's in it
+#   = text         is the next line that's written (what a print says)
+#   ~ text         the same, with text only somewhere in it
+#   needs NAME     leaves the case out where there's no such program (QEMU is started without its window, which only
+#                  a system with sh can be told: so it's left out on Windows)
+# and any other is given to the program as it is. {} is the case's own folder. Between two dones, a file is written anew
+# with "write NAME" and | lines: as another program would.
+use data.buffer;
+use user.environment;
+use user.files;
+use user.paths;
+use user.programs;
+use user.strings;
+
+struct.Case
+{
+	new str name;
+	new str folder;
+	new str why;                    # what's wrong, or ''
+	str wanted[];
+	bln loose[];                    # that one's only to be somewhere in its line
+	Command run;
+	bln left_out;
+}
+
+phi.RunTests:Program
+{
+	const int AT_ONCE: 4;
+
+	str own: '';
+	str here: '';
+	str program: '';
+	new Case cases[];
+	str asked[];
+
+	bln known: (Environment.Folder: here);
+	program is (Paths.Full: (Environment.Argument: 0));
+	while int i: 1; i < (Environment.Count); i++;
+		asked++ ('' (Environment.Argument: i));
+	;;
+	new Listing all;
+	if not (all.Read: 'tests/cases')
+		log 'tests/cases isn\'t here: run this from PHI-IDE\'s folder\n';
+		exit 1;
+	;;
+	while each file in all.names
+		if not (Strings.Ends: file '.case') continue;
+		str name: (Strings.Part: file 0 file.len - 5);
+		if not (Asked: name) continue;
+		call Read: name;
+	;;
+
+	int next: 0;
+	int done: 0;
+	int wrong: 0;
+	int left_out: 0;
+	int going: 0;
+	while done < cases.len
+		while going < AT_ONCE and next < cases.len
+			if cases:next.left_out or cases:next.why.len > 0
+				call Say: next;
+			;;
+			else
+				if call cases:next.run.Start throws err
+					cases:next.why is ('  ' program ' can\'t be started\n');
+					call Say: next;
+				;;
+				else
+					going++;
+				;;
+			;;
+			next++;
+		;;
+		while int i: 0; i < next; i++;
+			if not cases:i.run.going continue;
+			while (cases:i.run.Read: 0)
+			;;
+			if not (cases:i.run.Wait: 0) continue;
+			while (cases:i.run.Read: 0)
+			;;
+			going--;
+			call Compare: i;
+			call Say: i;
+		;;
+		if going > 0 call OS.Sleep: 5;
+	;;
+	log cases.len - left_out ' cases';
+	if left_out > 0
+		log ', ' left_out ' left out';
+	;;
+	if wrong > 0
+		log ', ' wrong ' wrong\n';
+		exit 1;
+	;;
+	log ', all right\n';
+	exit 0;
+
+	[Asked: str name; : bln]
+		if asked.len is 0 return true;
+		while each a in asked
+			if (Strings.Contains: name a) return true;
+		;;
+	[end: false]
+
+	[Say: int which: 0;]
+		done++;
+		if cases:which.left_out
+			left_out++;
+			log cases:which.name ': left out, ' cases:which.why '\n';
+			return;
+		;;
+		if cases:which.why.len is 0
+			log cases:which.name ': right\n';
+			return;
+		;;
+		wrong++;
+		log cases:which.name ': WRONG\n' cases:which.why;
+	[end]
+
+	# a case read, its folder made, and its script written
+	[Read: str name;]
+		new Case c;
+		c.name is name;
+		c.folder is (Paths.Join: here ('build/tests/' name));
+		bln ok: (Files.DeleteAll: c.folder);
+		ok is (Files.MakeFolders: c.folder);
+		new Buffer text;
+		ok is (Files.Read: ('tests/cases/' name '.case') text);
+		new Pieces lines;
+		call lines.Lines: (text.Text);
+		new Buffer script;
+		new Buffer inside;
+		str file: '';
+		int writes: 0;
+		while each line in lines.parts
+			if (Strings.Starts: line '|')
+				call inside.Add: (Strings.Part: line 1);
+				call inside.AddByte: '\n';
+				continue;
+			;;
+			if file.len > 0
+				call Put: c.folder file inside;
+				file is '';
+			;;
+			if line.len is 0 or line:0 is '#' continue;
+			if (Strings.Starts: line 'file ')
+				file is (Strings.Part: line 5);
+				call inside.Clear;
+				continue;
+			;;
+			if (Strings.Starts: line 'write ')
+				# (what's in it waits beside the case, and the script says when it's put there)
+				writes++;
+				file is ('.write' writes);
+				call script.Add: ('write ' c.folder '/' file ' ' c.folder '/' (Strings.Part: line 6) '\n');
+				call inside.Clear;
+				continue;
+			;;
+			if (Strings.Starts: line 'needs ')
+				str found: '';
+				str needed: (Strings.Part: line 6);
+				bln hides: (Strings.Starts: needed 'qemu');
+				if not (Environment.Where: needed found) or (hides and HostStartup.ANY_CASE)
+					c.left_out is true;
+					c.why is ('there\'s no ' needed);
+				;;
+				elif hides
+					call Hide: needed found;
+					c.run.settings++ ('PATH=' (Paths.Join: here 'build/tests/bin') ':' (Environment.Find: 'PATH'));
+				;;
+				continue;
+			;;
+			if (Strings.Starts: line '= ') or (Strings.Same: line '=') or (Strings.Starts: line '~ ')
+				c.wanted++ (Strings.Replace: (Strings.Part: line 2) '{}' c.folder);
+				c.loose++ line:0 is '~';
+				continue;
+			;;
+			call script.Add: (Strings.Replace: line '{}' c.folder);
+			call script.AddByte: '\n';
+		;;
+		if file.len > 0 call Put: c.folder file inside;
+		str path: (c.folder '/.script');
+		ok is (Files.Write: path script);
+		c.run.program is program;
+		c.run.arguments++ '--script' path;
+		c.run.folder is c.folder;
+		c.run.settings++ 'SDL_VIDEODRIVER=dummy';
+		c.run.keep is true;
+		c.run.together is true;
+		cases++ c;
+	[end]
+
+	# a QEMU that has no window, found before the real one
+	[Hide: str name; str real;]
+		new Buffer text;
+		call text.Add: ('#!/bin/sh\nexec "' real '" "$@" -display none 2>/dev/null\n');
+		call Put: (Paths.Join: here 'build/tests/bin') name text;
+		bln ok: (Files.MakeRunnable: (Paths.Join: here ('build/tests/bin/' name)));
+	[end]
+
+	[Put: str folder; str name; Buffer inside;]
+		str path: (Paths.Join: folder name);
+		bln ok: (Files.MakeFolders: (Paths.Folder: path));
+		ok is (Files.Write: path inside);
+	[end]
+
+	[Compare: int which: 0;]
+		new Pieces lines;
+		call lines.Lines: (cases:which.run.output.Text);
+		int n: lines.parts.len;
+		if n > 0
+			if lines.parts:(n - 1).len is 0
+				n--;
+			;;
+		;;
+		int most: n;
+		if cases:which.wanted.len > most
+			most is cases:which.wanted.len;
+		;;
+		while int i: 0; i < most; i++;
+			str got: '(nothing more)';
+			str wanted: '(nothing more)';
+			bln same: i < n and i < cases:which.wanted.len;
+			if i < n
+				got is (Strings.TrimEnd: lines.parts:i);
+			;;
+			if i < cases:which.wanted.len
+				wanted is (Strings.TrimEnd: cases:which.wanted:i);
+			;;
+			if same
+				if cases:which.loose:i
+					same is (Strings.Contains: got wanted);
+				;;
+				else
+					same is (Strings.Same: got wanted);
+				;;
+			;;
+			if same continue;
+			cases:which.why is ('  line ' i + 1 ' written is  ' got '\n  and should be     ' wanted '\n');
+			return;
+		;;
+		if cases:which.run.code is not 0
+			cases:which.why is ('  it ended with ' cases:which.run.code '\n');
+		;;
+	[end]
+}

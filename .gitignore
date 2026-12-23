@@ -1,3 +1,14 @@
-# Godot 4+ specific ignores
-.godot/
-android/
+# what's built, and what build.phi puts beside the program
+build/
+.deps/
+src/ide/assets.phi
+src/corelib*
+src/editlib*
+src/fontlib*
+src/imagelib*
+src/svglib*
+src/vectorlib*
+
+# a kernel's, a program's or a boot sector's build in the examples
+code/build/
+.DS_Store

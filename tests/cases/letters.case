@@ -1,0 +1,22 @@
+# other letters than English ones, tabs in the middle, and a file with Windows's line ends
+file a.phi
+|é	φ𝄞x
+open {}/a.phi
+key end
+print caret
+= line 1 column 8 top 1
+key left
+key left
+key left
+print caret
+= line 1 column 5 top 1
+key backspace
+key backspace
+print text
+= φ𝄞x
+type ü
+key end
+key backspace
+key backspace
+print text
+= üφ

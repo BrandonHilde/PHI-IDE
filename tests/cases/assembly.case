@@ -1,0 +1,16 @@
+needs nasm
+file boot.asm
+|org 0x7c00
+|	jmp $
+|times 510-($-$$) db 0
+|dw 0xaa55
+open {}
+open {}/boot.asm
+key ctrl+b
+wait run
+print output
+~ -f bin boot.asm -o boot.bin
+~ > done in
+print tree
+= boot.asm
+= boot.bin

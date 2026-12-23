@@ -1,0 +1,28 @@
+file a.phi
+|the first thing
+|a second
+|The third, and then
+open {}/a.phi
+key ctrl+f
+type the
+print caret
+= line 1 column 4 top 1
+key return
+print selected
+= The
+print caret
+= line 3 column 4 top 1
+key return
+print caret
+= line 3 column 19 top 1
+key return
+print caret
+= line 1 column 4 top 1
+key shift+return
+print caret
+= line 3 column 19 top 1
+key escape
+key ctrl+g
+enter 2
+print caret
+= line 2 column 1 top 1
