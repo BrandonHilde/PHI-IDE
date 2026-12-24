@@ -7,6 +7,9 @@
 use vendor.sdl3;
 use user.environment;
 use user.strings;
+use ide.access_linux;
+use ide.access_macos;
+use ide.access_windows;
 use ide.docs;
 use ide.editor;
 use ide.gfx;
@@ -74,6 +77,7 @@ phi.PhiIde:Program
 
 	call Restore;
 	ok is (SDL.StartTextInput: Gfx.window);
+	call Access.Typing: Gfx.window;
 	SDL_Event event;
 	while Shell.running
 		bln got: (SDL.WaitEventTimeout: addr event (Idle));
@@ -181,6 +185,7 @@ phi.PhiIde:Program
 		elif kind is SDL.EVENT_WINDOW_PIXEL_SIZE_CHANGED or kind is SDL.EVENT_WINDOW_RESIZED or kind is SDL.EVENT_WINDOW_DISPLAY_SCALE_CHANGED
 			call Gfx.Measure;
 			call Shell.Place;
+			call Access.Typing: Gfx.window;
 		;;
 		elif kind is SDL.EVENT_WINDOW_EXPOSED
 			Shell.dirty is true;
@@ -192,6 +197,7 @@ phi.PhiIde:Program
 			front is true;
 			used is (SDL.GetTicks);
 			call Shell.Return;
+			call Access.Typing: Gfx.window;
 		;;
 		elif kind is SDL.EVENT_KEY_DOWN
 			ptr<SDL_KeyboardEvent> key: addr e as ptr<SDL_KeyboardEvent>;

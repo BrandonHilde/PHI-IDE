@@ -1,0 +1,67 @@
+# What a Mac's accessibility settings see of the window: SDL's has a title bar and nothing in it, so with Full Keyboard Access
+# on, macOS doesn't know that something's being typed in, and keeps the space bar and Tab for going round a window's buttons.
+# The view SDL takes typing with is said to be a text area here. That isn't enough by itself: macOS takes one for text that's
+# typed in only if its focus, its selection and its contents can be set, as those of its own can, so the view's class is given
+# those methods.
+
+use vendor.sdl3;
+use 'libobjc.A.dylib' as AccessObjC;
+
+AccessObjC.Class = 'objc_getClass': ptr<u8> name: ptr<u8>;
+AccessObjC.ClassOf = 'object_getClass': ptr<u8> object: ptr<u8>;
+AccessObjC.Selector = 'sel_registerName': ptr<u8> name: ptr<u8>;
+AccessObjC.Add = 'class_addMethod': ptr<u8> class_ ptr<u8> selector ptr<u8> code ptr<u8> types: u8;
+AccessObjC.Send = 'objc_msgSend': ptr<u8> object ptr<u8> selector: ptr<u8>;
+AccessObjC.SendOne = 'objc_msgSend': ptr<u8> object ptr<u8> selector ptr<u8> value: ptr<u8>;
+AccessObjC.SendInt = 'objc_msgSend': ptr<u8> object ptr<u8> selector i64 value;
+AccessObjC.SendRange = 'objc_msgSend': ptr<u8> object ptr<u8> selector u64 from u64 count;
+AccessObjC.SendRect = 'objc_msgSend': ptr<u8> object ptr<u8> selector f64 x f64 y f64 w f64 h;
+
+phi.Access:MacOS
+{
+	ptr<u8> told: 0;                    # the view that's been said to be a text area
+
+	# once typing has started (SDL.StartTextInput), and when the window's size has changed
+	[Typing: ptr<SDL_Window> window: 0;]
+		ptr<u8> cocoa: (SDL.GetPointerProperty: (SDL.GetWindowProperties: window) 'SDL.window.cocoa.window' 0);
+		if cocoa is 0 return;
+		ptr<u8> view: (AccessObjC.Send: cocoa (Named: 'firstResponder'));
+		# (the window itself, when there's no view that takes the keys)
+		if view is 0 or view is cocoa return;
+		if view is not told
+			told is view;
+			# (a selection first, and contents: the view keeps what it's given only while the method is its own)
+			call AccessObjC.SendRange: view (Named: 'setAccessibilitySelectedTextRange:') 0 0;
+			ptr<u8> class_: (AccessObjC.ClassOf: view);
+			u8 added: (AccessObjC.Add: class_ (Named: 'setAccessibilityFocused:') addr foreign Focus 'v@:B');
+			added is (AccessObjC.Add: class_ (Named: 'setAccessibilitySelectedTextRange:') addr foreign Select 'v@:{_NSRange=QQ}');
+			ptr<u8> said: (AccessObjC.SendOne: view (Named: 'setAccessibilityValue:') (Text: ''));
+			said is (AccessObjC.SendOne: view (Named: 'setAccessibilitySelectedText:') (Text: ''));
+			added is (AccessObjC.Add: class_ (Named: 'setAccessibilityValue:') addr foreign Contents 'v@:@');
+			added is (AccessObjC.Add: class_ (Named: 'setAccessibilitySelectedText:') addr foreign Contents 'v@:@');
+			said is (AccessObjC.SendOne: view (Named: 'setAccessibilityRole:') (Text: 'AXTextArea'));
+			said is (AccessObjC.SendOne: view (Named: 'setAccessibilityLabel:') (Text: 'Editor'));
+			call AccessObjC.SendInt: view (Named: 'setAccessibilityElement:') 1;
+		;;
+		int w: 0;
+		int h: 0;
+		bln ok: (SDL.GetWindowSize: window addr w addr h);
+		call AccessObjC.SendRect: view (Named: 'setAccessibilityFrameInParentSpace:') 0.0 0.0 w h;
+	[end]
+
+	# what macOS calls to set them: it has the focus already, the caret stays where it is, and only keys change the text
+	[Focus: ptr<u8> view: 0; ptr<u8> selector: 0; u8 on: 0;]
+	[end]
+
+	[Select: ptr<u8> view: 0; ptr<u8> selector: 0; u64 from: 0; u64 count: 0;]
+	[end]
+
+	[Contents: ptr<u8> view: 0; ptr<u8> selector: 0; ptr<u8> text: 0;]
+	[end]
+
+	[Named: ptr<u8> name: 0; : ptr<u8>]
+	[end: (AccessObjC.Selector: name)]
+
+	[Text: ptr<u8> text: 0; : ptr<u8>]
+	[end: (AccessObjC.SendOne: (AccessObjC.Class: 'NSString') (Named: 'stringWithUTF8String:') text)]
+}

@@ -1,0 +1,9 @@
+# (only a Mac has to be told that something is typed in the window: access_macos.phi)
+
+use vendor.sdl3;
+
+phi.Access:Windows
+{
+	[Typing: ptr<SDL_Window> window: 0;]
+	[end]
+}
